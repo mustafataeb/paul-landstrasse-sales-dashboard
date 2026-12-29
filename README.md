@@ -7,7 +7,7 @@ A sales and operations dashboard for a Paul Bakery branch in Landstraße, the 3r
 ## Open it
 
 - **Without installing anything:** download [`docs/index.html`](docs/index.html) and double-click it. The whole dashboard is in that one file.
-- **On the web:** in the repository, open Settings, then Pages. Choose "Deploy from a branch", branch `main`, folder `/docs`.
+- **On the web:** https://mustafataeb.github.io/paul-landstrasse-sales-dashboard/ (GitHub Pages, branch `main`).
 - **From the code:** `npm start`, then open http://localhost:4173.
 
 ## Pages
