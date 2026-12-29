@@ -1,14 +1,15 @@
-import { createModel, HOURS, eur, eurK, pct, sign } from './model.js';
+import { createModel, eur, eurK, pct, sign } from './model.js';
+import { toBook, fromBook, FileProblem } from './book.js';
 import { esc, hbars, columns, line, waterfall, heatmap, year, scatter } from './charts.js';
 
 const $ = s => document.querySelector(s), DOW = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'], DOWL = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
-const PAGES = [['overview', 'Overview'], ['why', 'Why'], ['products', 'Products'], ['counters', 'Counters'], ['time', 'Time'], ['losses', 'Money lost'], ['shift', 'Shift plan'], ['data', 'About the data']];
+const PAGES = [['overview', 'Overview'], ['why', 'Why'], ['products', 'Products'], ['counters', 'Counters'], ['time', 'Time'], ['losses', 'Money lost'], ['shift', 'Shift plan'], ['import', 'Import data'], ['data', 'About the data']];
 const num = v => Math.round(v).toLocaleString('en-GB');
 const dfmt = (iso, o = { day: 'numeric', month: 'short', year: 'numeric' }) => new Date(iso + 'T00:00:00Z').toLocaleDateString('en-GB', { ...o, timeZone: 'UTC' });
 const mfmt = (k, o = { month: 'short' }) => dfmt(k + '-01', o);
 const LV = { good: ['✓', 'Good'], watch: ['▲', 'Watch'], act: ['✕', 'Act now'] };
 
-let M, S = { page: 'overview', from: 0, to: 0, counter: null, preset: 'year' }, figs = [], sort = { key: 'sales', dir: -1 }, shift = { counter: 1, dow: 0 }, heatKey = 'sales';
+let M, source = { kind: 'sample' }, notice = '', S = { page: 'overview', from: 0, to: 0, counter: null, preset: 'year' }, figs = [], sort = { key: 'sales', dir: -1 }, shift = { counter: 1, dow: 0 }, heatKey = 'sales';
 
 // ---------- helpers ----------
 const F = () => ({ from: S.from, to: S.to, counter: S.counter });
@@ -40,7 +41,7 @@ function yearFig() {
     const fill = day.closed ? 'none' : Math.abs(v) < .02 ? 'var(--mid)' : `color-mix(in oklab, var(${v > 0 ? '--sales' : '--loss'}) ${Math.round(18 + 82 * k)}%, var(--mid))`;
     return { d: x.d, day: +x.date.slice(8), row: M.months.findIndex(m => m.from <= x.d && m.to >= x.d), fill, dim: x.d < S.from || x.d > S.to, mark: evs.length > 0, tip: `${dfmt(x.date, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}\n${day.closed ? 'Closed' : `${eur(x.sales)}, ${sign(v)} against plan`}${evs.length ? '\n' + evs.map(e => e.name).join(', ') : ''}${day.holiday ? '\n' + day.holiday : ''}` };
   });
-  return fig('The whole year, day by day', 'Blue days beat the plan and red days missed it. Select any day to see why.', w => year(w, M.months.map(m => mfmt(m.key)), cells, { label: 'Sales against plan for each day of the year' }),
+  return fig('The year, day by day', 'Blue days beat the plan and red days missed it. Select any day to see why.', w => year(w, M.months.map(m => mfmt(m.key)), cells, { label: 'Sales against plan for each day of the year' }),
     () => [['Date', 'Net sales', 'Plan', 'Difference'], all.filter(x => !M.days[x.d].closed).map(x => [dfmt(x.date), n(eur(x.sales)), n(eur(x.plan)), n(sign(x.vsPlan))])],
     '<span><i style="background:var(--loss)"></i>20% or more under plan</span><span><i style="background:var(--mid)"></i>Within 2%</span><span><i style="background:var(--sales)"></i>20% or more over plan</span><span><i style="background:var(--ink);width:6px;height:6px;border-radius:50%;vertical-align:middle"></i>Something in the branch diary</span>');
 }
@@ -101,18 +102,18 @@ const V = {
   },
 
   counters() {
-    const f = F(), cs = M.byCounter(f), [a, b] = cs, best = [...cs].sort((x, y) => y.contribution / y.sales - x.contribution / x.sales), viaRow = c => { const l = M.byProduct({ ...f, counter: c }).filter(x => x.cat === 'Viennoiserie'); return { waste: l.reduce((s, x) => s + x.waste, 0), missed: l.reduce((s, x) => s + x.missedProfit, 0), rate: l.reduce((s, x) => s + x.thrown, 0) / l.reduce((s, x) => s + x.made, 0) }; }, va = viaRow(0), vb = viaRow(1);
+    const f = F(), cs = M.byCounter(f), best = [...cs].sort((x, y) => y.contribution / y.sales - x.contribution / x.sales), viaRow = c => { const l = M.byProduct({ ...f, counter: c }).filter(x => x.cat === 'Viennoiserie'); return { waste: l.reduce((s, x) => s + x.waste, 0), missed: l.reduce((s, x) => s + x.missedProfit, 0), rate: l.reduce((s, x) => s + x.thrown, 0) / l.reduce((s, x) => s + x.made, 0) }; }, [i0, i1] = M.bars, two = i1 !== undefined, va = two && viaRow(i0), vb = two && viaRow(i1), A = two && M.at(i0), B = two && M.at(i1), Cap = t => t[0].toUpperCase() + t.slice(1);
     const rows = [['Net sales', x => eur(x.sales)], ['Against plan', x => sign(x.vsPlan)], ['Customers served', x => num(x.served)], ['Average spend', x => eur(x.basket, 2)], ['Contribution', x => eur(x.contribution)], ['Contribution, share of sales', x => pct(x.contribution / (x.sales || 1))], ['Staff cost, share of sales', x => pct(x.labourRate)], ['Waste, share of sales', x => pct(x.wasteRate)], ['Demand served from stock', x => pct(x.available)], ['Customers lost to queues', x => pct(x.queueRate)], ['Money lost', x => eur(x.lost)]];
     const mx = Math.max(...cs.flatMap(c => series({ ...f, counter: c.c }).rows.map(r => Math.max(r.value, r.plan))));
-    return `<section><h1>${esc('T' + M.at(best[0].c).slice(1))} keeps the most of each euro, ${esc(M.at(best.at(-1).c))} the least</h1><p class="sub gap">Contribution is what a counter leaves after ingredients, waste and its own staff. This page always shows all five counters.</p></section>
+    return `<section><h1>${esc('T' + M.at(best[0].c).slice(1))} keeps the most of each euro, ${esc(M.at(best.at(-1).c))} the least</h1><p class="sub gap">Contribution is what a counter leaves after ingredients, waste and its own staff. This page always shows every counter.</p></section>
     <section class="two">${fig('Contribution by counter', 'Euros left after ingredients, waste and counter staff', w => hbars(w, [...cs].sort((x, y) => y.contribution - x.contribution).map(x => ({ label: x.name, value: Math.max(0, x.contribution), tip: `${x.name}\nContribution ${eur(x.contribution)}\n${pct(x.contribution / x.sales)} of its sales` })), { fmt: eurK, label: 'Contribution by counter' }), () => [['Counter', 'Contribution'], cs.map(x => [x.name, n(eur(x.contribution))])])}
-    <div><h2>The two croissant bars</h2><p class="gap">The street bar threw away ${pct(va.rate, 0)} of its pastries, worth ${eur(va.waste)}. The station bar threw away ${pct(vb.rate, 0)}.</p><p class="gap">Empty shelves cost the station bar ${eur(vb.missed)} in profit, against ${eur(va.missed)} at the street bar.</p><p class="gap">${va.rate > vb.rate && vb.missed > va.missed ? 'The reason is the bake plan. The street bar gets more than it can sell, while the station bar gets less than its commuters want in the morning.' : 'In this period the usual imbalance between the two bars is not visible.'}</p></div></section>
+    ${two ? `<div><h2>The two croissant bars</h2><p class="gap">${esc(Cap(A))} threw away ${pct(va.rate || 0, 0)} of its pastries, worth ${eur(va.waste)}. ${esc(Cap(B))} threw away ${pct(vb.rate || 0, 0)}.</p><p class="gap">Empty shelves cost ${esc(B)} ${eur(vb.missed)} in profit, against ${eur(va.missed)} at ${esc(A)}.</p><p class="gap">${va.rate > vb.rate && vb.missed > va.missed ? `The reason is the bake plan. ${esc(Cap(A))} gets more than it can sell, while ${esc(B)} gets less than its customers want.` : 'In this period the usual imbalance between the two bars is not visible.'}</p></div>` : ''}</section>
     <section><h2>Side by side</h2><div class="tw gap" tabindex="0" role="region" aria-label="Counter comparison"><table><thead><tr><th></th>${cs.map(c => `<th class="n">${esc(c.name)}</th>`).join('')}</tr></thead><tbody>${rows.map(([l, g]) => `<tr><td>${l}</td>${cs.map(c => `<td class="n">${g(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div></section>
     <section><h2>Sales of each counter against plan</h2><p class="sub">All on the same scale</p><div class="three gap">${cs.map(c => { const s = series({ ...f, counter: c.c }), r = withTip(s); return fig(c.name, `${sign(c.vsPlan)} against plan`, w => s.unit === 'day' ? line(w, r.map(x => ({ ...x, attr: '' })), { fmt: eurK, height: 180, max: mx, label: c.name }) : columns(w, r, { fmt: eurK, height: 180, max: mx, label: c.name }), () => [['Period', 'Net sales', 'Plan'], r.map(x => [x.label, n(eur(x.value)), n(eur(x.plan))])]); }).join('')}</div></section>`;
   },
 
   time() {
-    const f = F(), H = HOURS.map(h => h + ''), g = M.heat(f, heatKey), nm = { sales: 'Net sales', customers: 'Customers arriving', walkaways: 'Customers who left the queue' }[heatKey], ft = heatKey === 'sales' ? v => eur(v) : v => v.toFixed(1), color = heatKey === 'walkaways' ? '220, 60, 61' : undefined;
+    const f = F(), H = M.hours.map(h => h + ''), g = M.heat(f, heatKey), nm = { sales: 'Net sales', customers: 'Customers arriving', walkaways: 'Customers who left the queue' }[heatKey], ft = heatKey === 'sales' ? v => eur(v) : v => v.toFixed(1), color = heatKey === 'walkaways' ? '220, 60, 61' : undefined;
     let bd = 0, bh = 0; g.forEach((r, i) => r.forEach((v, j) => { if (v > g[bd][bh]) { bd = i; bh = j; } }));
     const cnt = Array(7).fill(0); for (let d = f.from; d <= f.to; d++) if (!M.days[d].closed) cnt[M.days[d].dow]++;
     const wd = DOW.map((l, i) => { const t = { s: 0, p: 0, w: 0, m: 0 }; for (const x of M.daily(f)) if (M.days[x.d].dow === i) { t.s += x.sales; t.p += x.plan; t.w += x.waste; t.m += x.missedProfit + x.queueProfit; } const k = cnt[i] || 1; return { label: l, s: t.s / k, p: t.p / k, w: t.w / k, m: t.m / k }; }).filter((_, i) => cnt[i]);
@@ -144,9 +145,18 @@ const V = {
     <section><h2>Staff by hour</h2><p class="sub">One person here serves about ${M.counters[c].cap} customers an hour.</p><div class="tw gap"><table id="staff"><thead><tr><th>Hour</th><th>Change</th><th class="n">Scheduled</th><th class="n">Needed</th><th class="n">Customers</th></tr></thead><tbody>${sp.map(x => `<tr><td class="nw">${x.h}:00 to ${x.h + 1}:00</td><td>${x.need > x.staff ? `<span class="st act">Add ${x.need - x.staff}</span>` : x.need < x.staff ? `<span class="st">Free ${x.staff - x.need} for another counter</span>` : 'Keep'}</td><td class="n">${x.staff}</td><td class="n">${x.need}</td><td class="n">${num(x.arrivals)}</td></tr>`).join('')}</tbody></table></div></section>`;
   },
 
+  import() {
+    const full = { from: 0, to: M.N - 1, counter: null }, none = source.kind === 'empty';
+    return `<section><h1>${none ? 'No data yet. Import an Excel file to begin' : 'Import your sales data'}</h1><p class="sub gap">Choose an Excel file with up to one year of data. Every page is then calculated from it.</p></section>
+    <section><div id="drop" class="drop"><p><strong>Drop the Excel file here</strong>, or choose it from your computer.</p><label class="btn">Choose Excel file<input type="file" id="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"></label></div><div id="result" role="status" tabindex="-1">${notice}</div><p class="note gap">The file stays in this browser on this device and is not sent anywhere. Each colleague imports it on their own device.</p></section>
+    <section class="two"><div><h2>Get the Excel file</h2><p class="gap">${none ? 'Download the simulated sample year, look at how it is laid out, and import it to fill the dashboard.' : 'Download the data now in the dashboard as an Excel file. It has the right layout, so you can import it as it is or replace the rows with other data.'}</p><p class="gap"><button type="button" class="plain" data-book>Download the Excel file</button></p><p class="note gap">The “Read me” sheet explains each sheet and column.</p></div>
+    <div><h2>Data in use</h2>${none ? '<p class="gap">Nothing is loaded.</p>' : `<p class="gap"><strong>${source.kind === 'file' ? esc(source.name) : 'Simulated sample year'}</strong><br>${dfmt(M.days[0].date)} to ${dfmt(M.days[M.N - 1].date)}, ${num(M.raw.lines.length)} product rows, ${num(M.raw.hourly.length)} hourly rows, ${eur(M.totals(full).sales)} net sales.</p>`}<p class="gap" style="display:flex;gap:10px;flex-wrap:wrap">${source.kind !== 'sample' ? '<button type="button" class="plain" data-sample>Load the simulated sample year</button>' : ''}${none ? '' : '<button type="button" class="plain" data-empty>Clear the data</button>'}</p>${none ? '' : '<p class="note gap">Clearing affects only this browser. Your Excel file is not touched.</p>'}</div></section>`;
+  },
+
   data() {
     const defs = [['Net sales', 'What customers paid, without VAT and after discounts.'], ['Plan', "The target for each counter and day. It follows season, weekday, public holidays and school breaks, and already allows for typical losses. It doesn't know about weather or events."], ['Operating profit', `Net sales minus ingredients, waste, counter staff at €${M.raw.branch.labourRate} an hour, and ${eur(M.raw.branch.fixedPerMonth)} a month for rent, energy, bakers, administration and brand fees.`], ['Contribution', 'Net sales minus ingredients, waste and counter staff. Used when one counter is selected.'], ['Baked but thrown away', 'Ingredient cost of unsold fresh items. Nothing is carried over to the next day.'], ['Sold out too early', 'Price minus ingredients for each item customers wanted after the shelf was empty. In a real shop this must be estimated, because a till does not record it.'], ['Customers left the queue', 'Expected spend of customers who walked away, minus ingredients. A real shop would need a door counter for this.'], ['More staff than needed', 'Counter hours above the number needed to serve the customers who came, with 15% spare time. At least one person always stays.'], ['Everyday demand', 'Demand on days with no diary entry and no rain of 4 mm or more or heat of 30 °C or more. On a day with a diary entry, the whole difference is assigned to that entry.']];
-    return `<section><h1>Every number here is simulated</h1><div class="say" style="display:grid;gap:12px;margin-top:16px"><p>A computer program invented this year of sales for a branch in Landstraße, the 3rd district of Vienna. Prices, costs, weather, events and results are made up. Nothing comes from Paul, and none of it should be used to judge the real company.</p><p>The data covers ${dfmt(M.days[0].date)} to ${dfmt(M.days[M.N - 1].date)}, with ${M.counters.length} counters, ${M.products.length} products and ${num(M.totals({ from: 0, to: M.N - 1 }).served)} customers.</p></div></section>
+    const from = `The data covers ${dfmt(M.days[0].date)} to ${dfmt(M.days[M.N - 1].date)}, with ${M.counters.length} counters, ${M.products.length} products and ${num(M.totals({ from: 0, to: M.N - 1 }).served)} customers.`;
+    return `${source.kind === 'file' ? `<section><h1>${M.raw.simulated ? 'Your imported data is marked as simulated' : 'You are looking at your own data'}</h1><p class="gap">It comes from ${esc(source.name)}. ${from}</p></section>` : `<section><h1>Every number here is simulated</h1><div class="say" style="display:grid;gap:12px;margin-top:16px"><p>A computer program invented this year of sales for a branch in Landstraße, the 3rd district of Vienna. Prices, costs, weather, events and results are made up. Nothing comes from Paul, and none of it should be used to judge the real company.</p><p>${from}</p></div></section>`}
     <section><h2>Download the data you see</h2><p class="sub">CSV files for the selected period and counter. They open in Excel.</p><div class="sel"><button type="button" class="plain" data-csv="days">Sales by day</button><button type="button" class="plain" data-csv="products">Sales by product</button><button type="button" class="plain" data-csv="counters">Results by counter</button></div></section>
     <section><h2>What the terms mean</h2><dl class="defs">${defs.map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join('')}</dl></section>`;
   },
@@ -157,9 +167,9 @@ function openDrawer(html) { const d = $('#drawer'); d.innerHTML = `<button type=
 function dayDrawer(d) {
   const x = M.days[d], { t, reasons } = M.dayReasons(d, S.counter), who = S.counter == null ? '' : `, ${M.counters[S.counter].name}`;
   if (x.closed) return openDrawer(`<h2 id="dtitle">${dfmt(x.date, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</h2><p class="gap">The branch was closed.</p>`);
-  const hrs = HOURS.map(h => ({ label: h + '', value: 0 })); for (const r of M.raw.hourly) if (r[0] === d && (S.counter == null || r[1] === S.counter)) hrs[r[2] - 6].value += r[5];
+  const hrs = M.hours.map(h => ({ label: h + '', value: 0 })); for (const r of M.raw.hourly) if (r[0] === d && (S.counter == null || r[1] === S.counter)) hrs[r[2] - M.hours[0]].value += r[5];
   openDrawer(`<h2 id="dtitle">${dfmt(x.date, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}${esc(who)}</h2>
-  <p class="gap"><strong>${eur(t.sales)}</strong> net sales, <strong class="${t.vsPlan < 0 ? 'down' : 'up'}">${sign(t.vsPlan)}</strong> against a plan of ${eur(t.plan)}.</p><p class="note">${x.temp} °C, ${x.rain ? x.rain + ' mm rain' : 'dry'}${x.holiday ? ', ' + x.holiday : ''}${x.break ? ', school break' : ''}. ${num(t.served)} customers.</p>
+  <p class="gap"><strong>${eur(t.sales)}</strong> net sales, <strong class="${t.vsPlan < 0 ? 'down' : 'up'}">${sign(t.vsPlan)}</strong> against a plan of ${eur(t.plan)}.</p><p class="note">${x.temp == null ? '' : x.temp + ' °C, '}${x.rain ? x.rain + ' mm rain' : 'dry'}${x.holiday ? ', ' + x.holiday : ''}${x.break ? ', school break' : ''}. ${num(t.served)} customers.</p>
   <section><h3>Why</h3><ul class="reasons">${reasons.map(r => `<li><span>${esc(r.text)}</span><b class="${r.value == null ? '' : r.value < 0 ? 'down' : 'up'}">${r.value == null ? 'Shown below' : (r.value > 0 ? '+' : '') + eur(r.value)}</b></li>`).join('')}</ul></section>
   <section>${fig('Sales through the day', 'Net sales by hour', w => columns(w, hrs.map(h => ({ ...h, tip: `${h.label}:00 to ${+h.label + 1}:00\n${eur(h.value)}` })), { fmt: eurK, height: 200, label: 'Sales by hour' }), () => [['Hour', 'Net sales'], hrs.map(h => [h.label + ':00', n(eur(h.value))])])}</section>
   <section>${lossFig({ from: d, to: d, counter: S.counter })}</section>`);
@@ -170,13 +180,13 @@ function productDrawer(p) {
   const c = (t, s, rows) => fig(t, s, w => columns(w, rows, { fmt: v => num(v), height: 180, label: t }), () => [['', 'Pieces'], rows.map(r => [r.label, n(num(r.value))])]);
   openDrawer(`<h2 id="dtitle">${esc(x.name)}</h2><p class="gap"><strong>${eur(x.sales)}</strong> net sales from ${num(x.units)} pieces at a list price of ${eur(x.price, 2)}.</p>
   <section><h3>Why it sells like this</h3><ul class="reasons">${x.reasons.map(r => `<li><span>${esc(r)}</span></li>`).join('')}</ul></section>
-  ${ms ? `<section>${c('Pieces sold each month', '', ms)}</section>` : ''}<section>${c('Average pieces by weekday', '', DOW.map((l, i) => ({ label: l, value: cnt[i] ? x.dow[i] / cnt[i] : 0 })))}</section><section>${c('Pieces sold by hour', 'Whole year, all counters', HOURS.map((h, i) => ({ label: h + '', value: hrs[i] })))}</section>`);
+  ${ms ? `<section>${c('Pieces sold each month', '', ms)}</section>` : ''}<section>${c('Average pieces by weekday', '', DOW.map((l, i) => ({ label: l, value: cnt[i] ? x.dow[i] / cnt[i] : 0 })))}</section>${hrs.some(Boolean) ? `<section>${c('Pieces sold by hour', 'All dates, all counters', M.hours.map((h, i) => ({ label: h + '', value: hrs[i] })))}</section>` : ''}`);
 }
 
 // ---------- state and events ----------
-const presets = () => [['year', 'Full year', 0, M.N - 1], ['7', 'Last 7 days', M.N - 7, M.N - 1], ['28', 'Last 28 days', M.N - 28, M.N - 1], ['91', 'Last 13 weeks', M.N - 91, M.N - 1], ...M.months.map(m => [m.key, mfmt(m.key, { month: 'long', year: 'numeric' }), m.from, m.to]).reverse()];
+const presets = () => [['year', M.N > 360 ? 'Full year' : 'All dates', 0, M.N - 1], ['7', 'Last 7 days', M.N - 7, M.N - 1], ['28', 'Last 28 days', M.N - 28, M.N - 1], ['91', 'Last 13 weeks', M.N - 91, M.N - 1], ...M.months.map(m => [m.key, mfmt(m.key, { month: 'long', year: 'numeric' }), m.from, m.to]).reverse()].filter(p => p[2] >= 0);
 function readHash() {
-  const [pg, q] = location.hash.replace(/^#\/?/, '').split('?'), u = new URLSearchParams(q || ''); S.page = V[pg] ? pg : 'overview';
+  const [pg, q] = location.hash.replace(/^#\/?/, '').split('?'), u = new URLSearchParams(q || ''); S.page = source.kind === 'empty' ? 'import' : V[pg] ? pg : 'overview';
   const d = (k, def) => { const v = u.get(k); const i = v && /^\d{4}-\d\d-\d\d$/.test(v) ? M.dayOf(v) : def; return Number.isFinite(i) ? Math.min(M.N - 1, Math.max(0, i)) : def; };
   S.from = d('from', 0); S.to = d('to', M.N - 1); if (S.from > S.to) [S.from, S.to] = [S.to, S.from];
   const c = M.counters.findIndex(x => x.id === u.get('counter')); S.counter = c < 0 ? null : c;
@@ -188,16 +198,17 @@ let custom = false;
 function chrome() {
   $('#nav').innerHTML = PAGES.map(([id, l]) => `<a href="${hash({ page: id })}" ${id === S.page ? 'aria-current="page"' : ''}>${l}</a>`).join('');
   const showC = custom || S.preset === 'custom', a = M.days[0].date, b = M.days[M.N - 1].date;
-  $('#filters').hidden = S.page === 'shift';
+  $('#filters').hidden = S.page === 'shift' || S.page === 'import';
+  $('#sim').textContent = source.kind === 'empty' ? 'No data loaded' : M.raw.simulated ? "Simulated data. These are not Paul's real figures." : `Imported data: ${source.name}`;
   $('#filters').innerHTML = `<label>Period <select id="fp">${presets().map(p => `<option value="${p[0]}" ${!showC && p[0] === S.preset ? 'selected' : ''}>${p[1]}</option>`).join('')}<option value="custom" ${showC ? 'selected' : ''}>Choose dates</option></select></label>${showC ? `<label>From <input type="date" id="fa" min="${a}" max="${b}" value="${M.days[S.from].date}"></label><label>to <input type="date" id="fb" min="${a}" max="${b}" value="${M.days[S.to].date}"></label>` : ''}<label>Counter <select id="fc"><option value="">Whole branch</option>${M.counters.map((c, i) => `<option value="${i}" ${i === S.counter ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label><output>${dfmt(M.days[S.from].date)} to ${dfmt(M.days[S.to].date)}</output>`;
 }
 function render(keepScroll) {
   const y = scrollY, id = document.activeElement?.id; figs = []; chrome();
   const open = M.daily(F()).some(x => !M.days[x.d].closed);
-  $('#main').innerHTML = open || S.page === 'shift' || S.page === 'data' ? V[S.page]() : '<section><h1>The branch was closed</h1><p class="gap">There are no sales on the chosen dates. Choose a longer period above.</p></section>';
+  $('#main').innerHTML = open || S.page === 'shift' || S.page === 'data' || S.page === 'import' ? V[S.page]() : '<section><h1>The branch was closed</h1><p class="gap">There are no sales on the chosen dates. Choose a longer period above.</p></section>';
   const hk = $('#heatkey'); if (hk) hk.value = heatKey;
-  $('#main').insertAdjacentHTML('beforeend', '<footer style="margin-top:56px;padding-inline:0">Simulated data for demonstration. An independent project, not made or approved by Paul.</footer>');
-  paint(); document.title = `${PAGES.find(p => p[0] === S.page)[1]}, bakery sales Landstraße (simulated data)`;
+  $('#main').insertAdjacentHTML('beforeend', '<footer style="margin-top:56px;padding-inline:0">' + (M.raw.simulated ? 'Simulated data for demonstration. ' : '') + 'An independent project, not made or approved by Paul. The Paul name and logo belong to their owner.</footer>');
+  paint(); document.title = `${PAGES.find(p => p[0] === S.page)[1]}, bakery sales Landstraße${M.raw.simulated ? ' (simulated data)' : ''}`;
   if (id) document.getElementById(id)?.focus({ preventScroll: true }); if (keepScroll) scrollTo(0, y);
 }
 let page;
@@ -210,12 +221,12 @@ document.addEventListener('focusin', e => { if (e.target.dataset?.tip && e.targe
 document.addEventListener('scroll', hideTip, { passive: true, capture: true });
 
 function activate(e) {
-  const el = e.target.closest?.('[data-day],[data-p],[data-table],[data-sort],[data-close],[data-csv],#print,#theme'); if (!el) { if (e.target === $('#drawer')) $('#drawer').close(); return false; }
+  const el = e.target.closest?.('[data-day],[data-p],[data-table],[data-sort],[data-close],[data-csv],[data-book],[data-sample],[data-empty],#print,#theme'); if (!el) { if (e.target === $('#drawer')) $('#drawer').close(); return false; }
   hideTip(); const d = el.dataset;
   if (d.day !== undefined) dayDrawer(+d.day); else if (d.p !== undefined) productDrawer(+d.p);
   else if (d.table !== undefined) { const f = figs[d.table]; f.open = !f.open; el.textContent = f.open ? 'Chart' : 'Table'; el.setAttribute('aria-pressed', f.open); paint(el.closest('.fig')); }
   else if (d.sort) { sort = { key: d.sort, dir: sort.key === d.sort ? -sort.dir : d.sort === 'name' ? 1 : -1 }; render(true); $(`[data-sort="${d.sort}"]`).focus({ preventScroll: true }); }
-  else if (d.close !== undefined) $('#drawer').close(); else if (d.csv) download(d.csv); else if (el.id === 'print') window.print(); else if (el.id === 'theme') setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
+  else if (d.close !== undefined) $('#drawer').close(); else if (d.csv) download(d.csv); else if (d.book !== undefined) saveBook(el); else if (d.sample !== undefined) useSample(); else if (d.empty !== undefined) clearData(); else if (el.id === 'print') window.print(); else if (el.id === 'theme') setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
   return true;
 }
 document.addEventListener('click', activate);
@@ -225,6 +236,7 @@ document.addEventListener('change', e => {
   const t = e.target, v = t.value;
   if (t.id === 'fp') { if (v === 'custom') { custom = true; chrome(); $('#fa').focus(); } else { custom = false; const p = presets().find(x => x[0] === v); go({ from: p[2], to: p[3] }); } }
   if ((t.id === 'fa' || t.id === 'fb') && v) { let a = M.dayOf($('#fa').value), b = M.dayOf($('#fb').value); if (![a, b].every(x => x >= 0 && x < M.N)) return; if (a > b) t.id === 'fa' ? b = a : a = b; custom = true; go({ from: a, to: b }); }
+  if (t.id === 'file' && t.files[0]) importFile(t.files[0]);
   if (t.id === 'fc') go({ counter: v === '' ? null : +v });
   if (t.id === 'heatkey') { heatKey = v; render(true); } if (t.id === 'shc') { shift.counter = +v; render(true); } if (t.id === 'shd') { shift.dow = +v; render(true); }
 });
@@ -233,14 +245,40 @@ function csvText(kind) {
   const rows = kind === 'days' ? [['date', 'net_sales_eur', 'plan_eur', 'customers', 'waste_eur', 'missed_profit_soldout_eur', 'missed_profit_queue_eur', 'idle_staff_eur'], ...M.daily(f).map(x => [x.date, r2(x.sales), r2(x.plan), x.served, r2(x.waste), r2(x.missedProfit), r2(x.queueProfit), r2(x.idle)])]
     : kind === 'products' ? [['product', 'category', 'net_sales_eur', 'units_sold', 'units_thrown_away', 'waste_eur', 'missed_units', 'missed_profit_eur'], ...M.byProduct(f).map(x => [x.name, x.cat, r2(x.sales), x.units, x.thrown, r2(x.waste), x.missed, r2(x.missedProfit)])]
       : [['counter', 'net_sales_eur', 'plan_eur', 'customers', 'contribution_eur', 'money_lost_eur'], ...M.byCounter(f).filter(c => S.counter == null || c.c === S.counter).map(c => [c.name, r2(c.sales), r2(c.plan), c.served, r2(c.contribution), r2(c.lost)])];
-  return ['Simulated data', ...rows.map(r => r.map(q).join(','))].join('\r\n');
+  return [M.raw.simulated ? 'Simulated data' : 'Imported data', ...rows.map(r => r.map(q).join(','))].join('\r\n');
 }
-function download(kind) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + csvText(kind)], { type: 'text/csv' })); a.download = `simulated-${kind}-${M.days[S.from].date}-to-${M.days[S.to].date}.csv`; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5e3); }
+function save(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1e4); }
+const download = kind => save(new Blob(['\ufeff' + csvText(kind)], { type: 'text/csv' }), `${M.raw.simulated ? 'simulated' : 'imported'}-${kind}-${M.days[S.from].date}-to-${M.days[S.to].date}.csv`);
+
+// ---------- import ----------
+let sampleRaw; const sample = async () => sampleRaw ??= $('#payload') ? JSON.parse($('#payload').textContent) : await (await fetch('data.json')).json();
+const db = (mode, fn) => new Promise((ok, no) => { const o = indexedDB.open('bakery-dashboard', 1); o.onupgradeneeded = () => o.result.createObjectStore('kv'); o.onerror = () => no(o.error); o.onsuccess = () => { const t = o.result.transaction('kv', mode), q = fn(t.objectStore('kv')); t.oncomplete = () => { o.result.close(); ok(q.result); }; t.onerror = t.onabort = () => { o.result.close(); no(t.error); }; }; });
+const remember = v => db('readwrite', k => v ? k.put(v, 'data') : k.delete('data')).then(() => true, () => false);
+function show(raw, src, msg) { M = createModel(raw); source = src; notice = msg; shift = { counter: Math.min(shift.counter, M.counters.length - 1), dow: shift.dow }; custom = false; history.replaceState(null, '', '#/import'); route(); notice = ''; const r = $('#result'); if (msg) { r.focus({ preventScroll: true }); r.scrollIntoView({ block: 'nearest' }); } }
+async function saveBook(el) { const t = el.textContent; el.disabled = true; el.textContent = 'Preparing the file'; try { save(new Blob([await toBook(M.raw)], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `${M.raw.simulated ? 'simulated-' : ''}bakery-data-${M.days[0].date}-to-${M.days[M.N - 1].date}.xlsx`); } finally { el.disabled = false; el.textContent = t; } }
+let busy = false;
+async function importFile(file) {
+  if (busy) return; busy = true; const r = $('#result'); r.innerHTML = '<p class="gap">Reading the file. A full year takes a few seconds.</p>'; await new Promise(k => setTimeout(k, 40));
+  try {
+    if (file.size > 60e6) throw new FileProblem('The file is larger than 60 MB. Use up to one year of data.');
+    const raw = await fromBook(new Uint8Array(await file.arrayBuffer())), src = { kind: 'file', name: file.name }; createModel(raw);
+    const kept = await remember({ raw, name: file.name }), sales = raw.lines.reduce((a, l) => a + l[7], 0);
+    show(raw, src, `<div class="msg ok"><h2>✓ Import finished</h2><p>${num(raw.lines.length)} product rows and ${num(raw.hourly.length)} hourly rows for ${num(raw.days.length)} days, with ${eur(sales)} net sales.${kept ? '' : ' This browser could not store the data, so import the file again after you close the page.'}</p><p><a class="btn" href="#/overview">Open the overview</a></p></div>`);
+  } catch (e) {
+    if (!(e instanceof FileProblem)) console.warn(e);
+    $('#result').innerHTML = `<div class="msg bad"><h2>✕ ${esc(e instanceof FileProblem ? e.message : 'The file could not be imported. Download the Excel file below and compare the layout.')}</h2>${e.list ? `<ul>${e.list.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}<p>The dashboard still shows ${source.kind === 'empty' ? 'no data' : 'the data from before'}.</p></div>`; $('#result').focus({ preventScroll: true }); if ($('#file')) $('#file').value = '';
+  } finally { busy = false; }
+}
+async function useSample() { await remember(null); show(await sample(), { kind: 'sample' }, '<div class="msg ok"><h2>✓ The simulated sample year is loaded</h2></div>'); }
+async function clearData() { await remember({ empty: true }); show(await sample(), { kind: 'empty' }, ''); $('#main').focus(); }
+for (const t of ['dragover', 'drop', 'dragleave']) document.addEventListener(t, e => { const z = e.target.closest?.('#drop'), file = e.dataTransfer?.types.includes('Files'); if (file) e.preventDefault(); $('#drop')?.classList.toggle('over', !!z && t === 'dragover'); if (z && t === 'drop' && e.dataTransfer.files[0]) importFile(e.dataTransfer.files[0]); });
 function setTheme(t) { document.documentElement.dataset.theme = t; $('#theme').textContent = t === 'dark' ? 'Light mode' : 'Dark mode'; try { localStorage.setItem('theme', t); } catch { /* storage can be blocked */ } }
 
 async function start() {
   let t = null; try { t = localStorage.getItem('theme'); } catch { /* storage can be blocked */ } setTheme(t || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
-  try { const el = $('#payload'); const raw = el ? JSON.parse(el.textContent) : await (await fetch('data.json')).json(); M = createModel(raw); } catch { $('#main').innerHTML = '<h1>The sales data did not load</h1><p class="gap">Reload the page. If you opened a downloaded copy, use the single-file version, docs/index.html.</p>'; return; }
+  try { const kept = await db('readonly', k => k.get('data')).catch(() => null);
+    if (kept?.raw) try { M = createModel(kept.raw); source = { kind: 'file', name: kept.name }; } catch { M = null; }
+    if (!M) { M = createModel(await sample()); if (kept?.empty) source = { kind: 'empty' }; } } catch { $('#main').innerHTML = '<h1>The sales data did not load</h1><p class="gap">Reload the page. If you opened a downloaded copy, use the single-file version, docs/index.html.</p>'; return; }
   addEventListener('hashchange', route); let w = innerWidth, k; addEventListener('resize', () => { if (innerWidth === w) return; w = innerWidth; clearTimeout(k); k = setTimeout(() => paint(), 120); }); route();
 }
 start();

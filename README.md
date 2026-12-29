@@ -21,9 +21,16 @@ A sales and operations dashboard for a Paul Bakery branch in Landstraße, the 3r
 | Time | Which weekdays and hours are strong or weak? |
 | Money lost | How much went to waste, empty shelves, queues and idle staff? |
 | Shift plan | What should the team bake, and how many people does each hour need? |
+| Import data | Load an Excel file with up to one year of data. |
 | About the data | What do the terms mean? Download the numbers. |
 
 There is no sign-in. Anyone who can open the page sees every page.
+
+## Import data from Excel
+
+The file [`data/bakery-landstrasse-simulated-year.xlsx`](data/bakery-landstrasse-simulated-year.xlsx) holds the whole simulated year. Open the **Import data** page and choose it, or any file with the same sheets and columns. Every page is then calculated from that file. Wrong cells are listed by sheet and row, and nothing changes until the file is correct.
+
+The file is read inside the browser and kept there. It isn't uploaded, so each person imports it on their own device. The simulated-data label stays on unless the Settings sheet says `Real`.
 
 ## The simulated branch
 
@@ -38,14 +45,16 @@ Edit `src/config.mjs` (branch, counters, products, prices, events), then:
 ```sh
 npm run generate   # writes data/*.csv and site/data.json
 npm run build      # writes docs/index.html
-npm test           # data and calculations (26 tests)
-npm ci && npx playwright install chromium && npm run test:e2e   # real browser (17 tests)
+npm test           # data and calculations and Excel files
+npm ci && npx playwright install chromium && npm run test:e2e   # real browser
 ```
 
-To use real sales, produce a `site/data.json` with the same layout. Tills don't record missed sales or customers who leave a queue, so those need estimates or a door counter.
+To use real sales, fill the Excel file and import it. Tills don't record missed sales or customers who leave a queue, so those need estimates or a door counter.
 
 ## Folders
 
 `src/` simulation, `data/` CSV files, `site/` dashboard source, `docs/` built page, `tests/` tests.
+
+The PAUL name and logo belong to their owner and are shown only to identify the example branch. The logo file comes from paul-bakeries.com.
 
 Fonts: Bricolage Grotesque and Hanken Grotesk, SIL Open Font License (see `site/fonts/`).

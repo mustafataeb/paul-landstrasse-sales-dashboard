@@ -1,6 +1,7 @@
 // Simulates one year, hour by hour, and writes data/*.csv and site/data.json.
 import { writeFileSync, mkdirSync } from 'node:fs';
 import * as C from './config.mjs';
+import { toBook } from '../site/js/book.js';
 
 export function simulate(seed = C.SEED) {
   let s = seed >>> 0;
@@ -126,6 +127,7 @@ export function simulate(seed = C.SEED) {
 }
 const r2 = v => Math.round(v * 100) / 100;
 
+export const EXCEL = 'bakery-landstrasse-simulated-year.xlsx';
 export const LINE_COLS = ['day', 'counter', 'product', 'made', 'sold', 'missed', 'sold_out_hour', 'net_sales', 'discount', 'unit_cost'];
 export const HOUR_COLS = ['day', 'counter', 'hour', 'arrivals', 'served', 'net_sales', 'staff', 'walkaway_sales'];
 
@@ -150,5 +152,6 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     sim.days.map(x => [x.date, ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][x.dow], x.holiday || '', +x.closed, +x.break, x.temp, x.rain, ...x.plan]));
   csv('events', ['name', 'kind', 'from', 'to', 'counters', 'note'], C.EVENTS.map(e => [e.name, e.kind, e.from, e.to, e.counters ? e.counters.join(' ') : 'all', e.note]));
   writeFileSync(root + 'site/data.json', JSON.stringify(toPayload(sim)));
+  writeFileSync(root + 'data/' + EXCEL, await toBook(JSON.parse(JSON.stringify(toPayload(sim)))));
   console.log(`${sim.days.length} days, ${sim.lines.length} product rows, ${sim.hours.length} hourly rows`);
 }

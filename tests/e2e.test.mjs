@@ -4,7 +4,7 @@ import { createModel, eurK, eur } from '../site/js/model.js';
 const { chromium } = createRequire(process.env.PLAYWRIGHT_FROM || import.meta.url)('playwright');
 const root = new URL('..', import.meta.url).pathname, PORT = 4319, URL_ = process.env.BASE_URL || `http://localhost:${PORT}/`, M = createModel(JSON.parse(readFileSync(root + 'site/data.json')));
 let b, p, srv; const errors = [], text = s => p.locator(s).innerText();
-const pages = ['overview', 'why', 'products', 'counters', 'time', 'losses', 'shift', 'data'];
+const pages = ['overview', 'why', 'products', 'counters', 'time', 'losses', 'shift', 'import', 'data'];
 const open = async h => { await p.goto('about:blank'); await p.goto(URL_ + '#/' + h); await p.waitForSelector('main h1'); };
 before(async () => { if (!process.env.BASE_URL) { srv = spawn(process.execPath, [root + 'scripts/serve.mjs'], { env: { ...process.env, PORT } }); await new Promise(r => srv.stdout.once('data', r)); } b = await chromium.launch({ executablePath: process.env.CHROME || undefined }); p = await b.newPage({ viewport: { width: 1360, height: 900 } }); p.on('pageerror', e => errors.push(e.message)); p.on('console', m => m.type() === 'error' && !/favicon/.test(m.location().url) && errors.push(m.text())); });
 after(async () => { await b?.close(); srv?.kill(); });
@@ -16,6 +16,7 @@ test('filters change the figures, survive navigation and reload', async () => {
   await p.click('nav >> text=Why'); assert.match(await text('main'), /Station passage works/); assert.equal(await p.inputValue('#fp'), '2026-07'); await p.goBack(); await p.waitForSelector('.kpis');
 });
 test('custom dates work, including reversed ones', async () => { await open('overview'); await p.selectOption('#fp', 'custom'); await p.fill('#fa', '2026-03-10'); await p.dispatchEvent('#fa', 'change'); await p.fill('#fb', '2026-03-20'); await p.dispatchEvent('#fb', 'change'); assert.match(await text('.filters output'), /10 Mar 2026 to 20 Mar 2026/); await p.goto(URL_ + '#/overview?from=2026-03-20&to=2026-03-10'); assert.match(await text('.filters output'), /10 Mar 2026 to 20 Mar 2026/); });
+test('the logo is shown', async () => { await open('overview'); assert.ok(await p.$eval('.logo', i => i.complete && i.naturalWidth > 0)); });
 test('a bad link falls back to the overview', async () => { await open('nothing?from=x&to=2099-99-99&counter=zzz'); assert.match(await text('h1'), /The branch/); });
 test('selecting a day explains it', async () => { await open('overview'); await p.click('[data-day="107"]'); const t = await text('#drawer'); assert.match(t, /18 March 2026/); assert.match(t, /Oven fault/); assert.match(t, /Sold out/); await p.keyboard.press('Escape'); assert.equal(await p.locator('#drawer').isVisible(), false); });
 test('keyboard users can open a day and read its tooltip', async () => { await p.focus('[data-day="50"]'); await p.keyboard.press('ArrowRight'); await p.keyboard.press('Tab'); assert.ok(await p.locator('#tip').isVisible()); await p.keyboard.press('Enter'); assert.ok(await p.locator('#drawer').isVisible()); await p.click('[data-close]'); });

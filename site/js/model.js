@@ -7,13 +7,16 @@ export const isoAt = (start, d) => new Date(Date.parse(start) + d * DAY).toISOSt
 
 export function createModel(raw) {
   const { days, lines, hourly: hours, products, counters, events, branch } = raw;
+  const hs = hours.map(h => h[2]), hMin = hs.reduce((a, b) => Math.min(a, b), 23), HOURS = Array.from({ length: Math.max(1, hs.reduce((a, b) => Math.max(a, b), 0) - hMin + 1) }, (_, i) => hMin + i);
   const N = days.length, dayOf = iso => Math.round((Date.parse(iso) - Date.parse(raw.start)) / DAY);
   const ev = events.map(e => ({ ...e, a: dayOf(e.from), b: dayOf(e.to), cs: e.counters ? e.counters.map(id => counters.findIndex(c => c.id === id)) : counters.map((_, i) => i) }));
   const firstRow = (rows) => { const ix = new Int32Array(N + 1); let i = 0; for (let d = 0; d <= N; d++) { while (i < rows.length && rows[i][0] < d) i++; ix[d] = i; } return ix; };
   const lix = firstRow(lines), hix = firstRow(hours);
-  const at = c => ({ patisserie: 'the pâtisserie counter', bread: 'the bread and sandwich counter' })[counters[c].id] || 'the ' + counters[c].name.toLowerCase();
+  const at = c => ({ 'Pâtisserie': 'the pâtisserie counter', 'Bread and sandwiches': 'the bread and sandwich counter' })[counters[c].name] || 'the ' + counters[c].name.toLowerCase();
+  // Counters that can lend each other pastries: the first two whose name says croissant bar.
+  const bars = counters.flatMap((c, i) => /croissant bar/i.test(c.name) ? [i] : []).slice(0, 2);
   const need = (c, arr) => Math.max(1, Math.ceil(arr / (counters[c].cap * .85)));
-  const fixedPerDay = branch.fixedPerMonth * 12 / N;
+  const fixedPerDay = branch.fixedPerMonth * 12 / 365;
   const blank = () => ({ sales: 0, plan: 0, discount: 0, cogs: 0, waste: 0, missedSales: 0, missedProfit: 0, queueSales: 0, queueProfit: 0, labour: 0, idle: 0, arrivals: 0, served: 0, made: 0, thrown: 0 });
   const add = (a, b) => { for (const k in b) a[k] += b[k]; return a; };
 
@@ -73,14 +76,14 @@ export function createModel(raw) {
     eachHour(f, ([d, c, h, arr, served, sales, staff, q]) => { v[days[d].dow][h - HOURS[0]] += key === 'sales' ? sales : key === 'customers' ? arr : key === 'walkaways' ? arr - served : 0; });
     return v.map((r, i) => r.map(x => n[i] ? x / n[i] : 0));
   }
-  const productHours = p => { const r = HOURS.map(() => 0); for (const [, , q, h, u] of raw.productHours) if (q === p) r[h - HOURS[0]] += u; return r; };
+  const productHours = p => { const r = HOURS.map(() => 0); for (const [, , q, h, u] of raw.productHours) if (q === p && h - HOURS[0] in r) r[h - HOURS[0]] += u; return r; };
 
   // ---- Why: compare demand with what is normal for each counter ----
   const demandEvents = ev.filter(e => e.kind === 'demand');
   const demandEventOn = (d, c) => demandEvents.find(e => d >= e.a && d <= e.b && e.cs.includes(c));
   const weatherOn = d => days[d].temp >= 30 ? 'hot' : days[d].rain >= 4 ? 'rain' : null;
   const pot = x => x.sales + x.discount + x.missedSales + x.queueSales;
-  const normal = counters.map((_, c) => { let a = 0, b = 0; for (let d = 0; d < N; d++) if (!days[d].closed && !demandEventOn(d, c) && !weatherOn(d)) { a += pot(cell[d][c]); b += cell[d][c].plan; } return a / b; });
+  const normal = counters.map((_, c) => { let a = 0, b = 0; for (let d = 0; d < N; d++) if (!days[d].closed && !demandEventOn(d, c) && !weatherOn(d)) { a += pot(cell[d][c]); b += cell[d][c].plan; } return b && a ? a / b : 1; });
 
   // Exact split: plan + every step = net sales.
   function bridge(f) {
@@ -104,7 +107,7 @@ export function createModel(raw) {
       out.discount = t.discount; out.profit -= t.discount;
     } else if (e.kind === 'operations') {
       const quiet = d => !ev.some(o => o.kind === 'operations' && d >= o.a && d <= o.b), all = sum({ from: 0, to: N - 1 }, e.cs, quiet);
-      const extra = k => t[k] - all[k] / all.plan * t.plan;
+      const extra = k => t[k] - (all.plan ? all[k] / all.plan * t.plan : 0);
       out.demand = -(extra('missedSales') + extra('queueSales')); out.profit = -(extra('missedProfit') + extra('queueProfit'));
     } else {
       eachLine(f, ([, c, p, made, sold, , , , , cost]) => { if (e.cs.includes(c)) out.profit -= (products[p].fresh ? made : sold) * (cost - products[p].cost); });
@@ -138,12 +141,12 @@ export function createModel(raw) {
   // Actions whose value is measured on the selected days, never projected.
   function actions(f) {
     const out = [], openDays = days.slice(f.from, f.to + 1).filter(x => !x.closed).length;
-    if (f.counter == null) {
-      const by = new Map(); eachLine(f, l => { if (l[1] < 2 && products[l[2]].cat === 'Viennoiserie') by.set(`${l[0]}|${l[2]}|${l[1]}`, l); });
+    if (f.counter == null && bars.length === 2) {
+      const by = new Map(); eachLine(f, l => { if (bars.includes(l[1]) && products[l[2]].cat === 'Viennoiserie') by.set(`${l[0]}|${l[2]}|${bars.indexOf(l[1])}`, l); });
       const dir = [0, 0], units = [0, 0], dd = [new Set(), new Set()];
-      for (const l of by.values()) { const o = by.get(`${l[0]}|${l[2]}|${1 - l[1]}`); if (!o) continue; const n = Math.min(l[3] - l[4], o[5]); if (n > 0) { dir[l[1]] += n * products[l[2]].price; units[l[1]] += n; dd[l[1]].add(l[0]); } }
+      for (const l of by.values()) { const s = bars.indexOf(l[1]), o = by.get(`${l[0]}|${l[2]}|${1 - s}`); if (!o) continue; const n = Math.min(l[3] - l[4], o[5]); if (n > 0) { dir[s] += n * products[l[2]].price; units[s] += n; dd[s].add(l[0]); } }
       const from = dir[0] >= dir[1] ? 0 : 1;
-      if (dir[from] > 0) out.push({ id: 'move', value: dir[from], title: `Send pastries from the ${counters[from].id} bar to the ${counters[1 - from].id} bar`, why: `On ${dd[from].size} of ${openDays} days, one bar threw away pastries that the other had run out of. That was ${units[from].toLocaleString('en-GB')} pieces.`, who: 'Shift lead' });
+      if (dir[from] > 0) out.push({ id: 'move', value: dir[from], title: `Send pastries from ${at(bars[from])} to ${at(bars[1 - from])}`, why: `On ${dd[from].size} of ${openDays} days, one bar threw away pastries that the other had run out of. That was ${units[from].toLocaleString('en-GB')} pieces.`, who: 'Shift lead' });
     }
     const pt = patterns(f), T = h => `${h}:00`;
     const idle = pt.idle.filter(x => x.days >= openDays * .15), bestIdle = group(idle);
@@ -152,9 +155,9 @@ export function createModel(raw) {
       const saved = q.value; const slots = countSlots(f, q); const cost = slots * branch.labourRate;
       out.push({ id: 'queue', value: saved, title: `Add cover at ${at(q.c)} between ${T(q.h0)} and ${T(q.h1 + 1)}`, why: `Customers left the queue in these hours on up to ${q.days} days. Moving someone from a quiet counter costs nothing extra. Hiring for only the ${slots} short-staffed hours would cost ${eur(cost)}.`, who: 'Branch manager' });
     }
-    const w = pt.waste.find(x => !(f.counter == null && x.c === 0 && products[x.p].cat === 'Viennoiserie')) || pt.waste[0];
+    const w = pt.waste.find(x => !(f.counter == null && x.c === bars[0] && products[x.p].cat === 'Viennoiserie')) || pt.waste[0];
     if (w) { const x = byProduct({ ...f, counter: w.c }).find(y => y.p === w.p); out.push({ id: 'bake', value: w.value, title: `Bake fewer ${plural(products[w.p].name)} at ${at(w.c)}`, why: `${pct(x.wasteShare)} of what was baked there was thrown away.`, who: 'Head baker' }); }
-    const s = pt.soldout.find(x => !(w && x.c === w.c && x.p === w.p) && !(f.counter == null && x.c === 1 && products[x.p].cat === 'Viennoiserie'));
+    const s = pt.soldout.find(x => !(w && x.c === w.c && x.p === w.p) && !(f.counter == null && x.c === bars[1] && products[x.p].cat === 'Viennoiserie'));
     if (s) { const h = +Object.entries(s.hours).sort((a, b) => b[1] - a[1])[0][0]; out.push({ id: 'more', value: s.value, title: `Bake more ${plural(products[s.p].name)} at ${at(s.c)}`, why: `Sold out on ${s.days} of ${openDays} days, most often in the hour from ${T(h)}.`, who: 'Head baker' }); }
     return out.sort((a, b) => b.value - a.value);
   }
@@ -195,9 +198,9 @@ export function createModel(raw) {
     const top = Object.entries(x.counters).sort((a, b) => b[1] - a[1])[0], hrs = productHours(p), hmax = hrs.indexOf(Math.max(...hrs)) + HOURS[0], n = Object.keys(x.counters).length;
     r.push(`Ranks ${rank} of ${all.length} by sales. It sells ${x.units >= avgU ? `${(x.units / avgU).toFixed(1)} times` : pct(x.units / avgU, 0) + ' of'} the ${x.cat.toLowerCase()} average in pieces.`);
     r.push(n > 1 ? `It is offered at ${n} counters, and ${at(top[0])} brings ${pct(top[1] / x.sales, 0)} of its sales.` : `It is offered only at ${at(top[0])}, so its reach is limited to that counter's customers.`);
-    const perDay = months.map(m => { let u = 0, n = 0; eachLine({ from: m.from, to: m.to, counter: f.counter }, l => { if (l[2] === p) u += l[4]; }); for (let d = m.from; d <= m.to; d++) if (!days[d].closed) n++; return { m, u: u / n }; }).sort((a, b) => b.u - a.u), mn = k => new Date(k + '-01T00:00:00Z').toLocaleDateString('en-GB', { month: 'long', timeZone: 'UTC' });
-    if (perDay[0].u > 1.6 * perDay.at(-1).u) r.push(`It is seasonal. Over the year it sold ${(perDay[0].u / Math.max(perDay.at(-1).u, .1)).toFixed(1)} times as many a day in ${mn(perDay[0].m.key)} as in ${mn(perDay.at(-1).m.key)}.`);
-    r.push(`The busiest hour over the year starts at ${hmax}:00.`);
+    const perDay = months.map(m => { let u = 0, n = 0; eachLine({ from: m.from, to: m.to, counter: f.counter }, l => { if (l[2] === p) u += l[4]; }); for (let d = m.from; d <= m.to; d++) if (!days[d].closed) n++; return { m, u: n ? u / n : 0 }; }).sort((a, b) => b.u - a.u), mn = k => new Date(k + '-01T00:00:00Z').toLocaleDateString('en-GB', { month: 'long', timeZone: 'UTC' });
+    if (perDay.length > 5 && perDay[0].u > 1.6 * perDay.at(-1).u) r.push(`It is seasonal. Over the year it sold ${(perDay[0].u / Math.max(perDay.at(-1).u, .1)).toFixed(1)} times as many a day in ${mn(perDay[0].m.key)} as in ${mn(perDay.at(-1).m.key)}.`);
+    if (hrs.some(Boolean)) r.push(`The busiest hour over the year starts at ${hmax}:00.`);
     if (x.soldOutRate > .15) { const h = Object.entries(x.outHours).sort((a, b) => b[1] - a[1])[0][0]; r.push(`It sold out in ${pct(x.soldOutRate, 0)} of its counter days, most often in the hour from ${h}:00. Real demand is about ${pct(x.missed / x.units)} higher than sales show.`); }
     if (x.fresh) r.push(`${pct(x.wasteShare)} of what was baked was thrown away, costing ${eur(x.waste)}.${x.wasteShare > .2 ? ' It is baked for more demand than there is.' : ''}`);
     else r.push('It is made to order, so nothing is thrown away.');
@@ -228,10 +231,9 @@ export function createModel(raw) {
     const near = Math.abs(t.vsPlan) < .005, verb = near ? 'sold in line with plan' : t.vsPlan > 0 ? `sold ${pct(t.vsPlan)} more than planned` : `sold ${pct(-t.vsPlan)} less than planned`;
     return { title: `${who} ${verb}${f.counter == null ? (t.profit >= 0 ? ` and kept ${eur(t.profit)} profit` : ` and lost ${eur(-t.profit)}`) : ''}.`, act, watch: h.filter(x => x.level === 'watch').length, top: l[0], second: l[1], lost: t.lost, share: t.lost / t.sales };
   }
-  return { raw, N, days, products, counters, events: ev, months, totals, daily, byCounter, byMonth, previous, byProduct, heat, productHours, bridge, eventImpact, eventById, losses, patterns, actions, health, dayReasons, productWhy, bakePlan, staffPlan, headline, dayOf, normal, cell, need, at };
+  return { raw, N, days, products, counters, events: ev, months, totals, daily, byCounter, byMonth, previous, byProduct, heat, productHours, bridge, eventImpact, eventById, losses, patterns, actions, health, dayReasons, productWhy, bakePlan, staffPlan, headline, dayOf, normal, cell, need, at, bars, hours: HOURS };
 }
 
-export const HOURS = [6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19];
 export const eur = (v, dp = 0) => (v < 0 ? '−' : '') + '€' + Math.abs(v).toLocaleString('en-GB', { minimumFractionDigits: dp, maximumFractionDigits: dp });
 export const eurK = v => { const a = Math.abs(v), s = v < 0 ? '−€' : '€'; return a >= 1e6 ? s + (a / 1e6).toFixed(2) + 'M' : a >= 1e4 ? s + (a / 1e3).toFixed(a >= 1e5 || a % 1e3 === 0 ? 0 : 1) + 'K' : eur(v); };
 export const pct = (v, dp = 1) => (v < 0 ? '−' : '') + (Math.abs(v) * 100).toFixed(dp) + '%';
