@@ -1,0 +1,246 @@
+import { createModel, HOURS, eur, eurK, pct, sign } from './model.js';
+import { esc, hbars, columns, line, waterfall, heatmap, year, scatter } from './charts.js';
+
+const $ = s => document.querySelector(s), DOW = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'], DOWL = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+const PAGES = [['overview', 'Overview'], ['why', 'Why'], ['products', 'Products'], ['counters', 'Counters'], ['time', 'Time'], ['losses', 'Money lost'], ['shift', 'Shift plan'], ['data', 'About the data']];
+const num = v => Math.round(v).toLocaleString('en-GB');
+const dfmt = (iso, o = { day: 'numeric', month: 'short', year: 'numeric' }) => new Date(iso + 'T00:00:00Z').toLocaleDateString('en-GB', { ...o, timeZone: 'UTC' });
+const mfmt = (k, o = { month: 'short' }) => dfmt(k + '-01', o);
+const LV = { good: ['✓', 'Good'], watch: ['▲', 'Watch'], act: ['✕', 'Act now'] };
+
+let M, S = { page: 'overview', from: 0, to: 0, counter: null, preset: 'year' }, figs = [], sort = { key: 'sales', dir: -1 }, shift = { counter: 1, dow: 0 }, heatKey = 'sales';
+
+// ---------- helpers ----------
+const F = () => ({ from: S.from, to: S.to, counter: S.counter });
+const fig = (title, sub, draw, table, key = '') => { figs.push({ draw, table, open: false }); const i = figs.length - 1; return `<figure class="fig"><header><div><h3>${esc(title)}</h3>${sub ? `<p class="sub">${esc(sub)}</p>` : ''}</div><button type="button" class="plain" data-table="${i}" aria-pressed="false" aria-label="Show ${esc(title)} as a table">Table</button></header>${key ? `<div class="key">${key}</div>` : ''}<div class="plot" data-fig="${i}"></div></figure>`; };
+const table = (head, rows) => `<div class="tw" tabindex="0" role="region" aria-label="Data table"><table><thead><tr>${head.map((h, i) => `<th scope="col" class="${rows[0] && typeof rows[0][i] === 'object' ? 'n' : ''}">${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${r.map(c => typeof c === 'object' ? `<td class="n">${esc(c.n)}</td>` : `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+const n = v => ({ n: v });
+const PLANKEY = '<span><i style="background:var(--sales)"></i>Net sales</span><span><i class="dash"></i>Plan</span>';
+const PLANBAR = '<span><i style="background:var(--sales)"></i>Net sales</span><span><i style="background:var(--ink);height:2px;vertical-align:middle"></i>Plan</span>';
+function paint(root = document) {
+  root.querySelectorAll('[data-fig]').forEach(el => { const f = figs[el.dataset.fig]; if (!f) return; const w = Math.max(260, Math.floor(el.clientWidth)); el.innerHTML = f.open ? table(...f.table()) : f.draw(w); });
+}
+
+// Daily for short periods, weekly or monthly for long ones.
+function series(f) {
+  const len = f.to - f.from + 1;
+  if (len <= 62) return { unit: 'day', rows: M.daily(f).filter(x => !M.days[x.d].closed).map(x => ({ label: dfmt(x.date, { day: 'numeric', month: 'short' }), value: x.sales, plan: x.plan, t: x, attr: `data-day="${x.d}"` })) };
+  if (len < 120) { const r = []; for (let a = f.from; a + 6 <= f.to; a += 7) { const t = M.totals({ ...f, from: a, to: a + 6 }); r.push({ label: dfmt(M.days[a].date, { day: 'numeric', month: 'short' }), value: t.sales, plan: t.plan, t }); } return { unit: 'week', rows: r }; }
+  return { unit: 'month', rows: M.byMonth(f).map(t => ({ label: mfmt(t.key), value: t.sales, plan: t.plan, t })) };
+}
+const withTip = s => s.rows.map(r => ({ ...r, tip: `${s.unit === 'week' ? 'Week from ' : ''}${r.label}\nNet sales ${eur(r.value)}\nPlan ${eur(r.plan)}\n${sign(r.value / r.plan - 1)} against plan` }));
+function salesFig(f, title = 'Net sales against plan') {
+  const s = series(f), rows = withTip(s), sub = { day: 'Each day. Select a day to see why.', week: 'Each full week', month: 'Each month' }[s.unit];
+  return fig(title, sub, w => s.unit === 'day' ? line(w, rows, { fmt: eurK, label: title }) : columns(w, rows, { fmt: eurK, label: title, height: 260 }), () => [[s.unit[0].toUpperCase() + s.unit.slice(1), 'Net sales', 'Plan', 'Difference'], rows.map(r => [r.label, n(eur(r.value)), n(eur(r.plan)), n(sign(r.value / r.plan - 1))])], s.unit === 'day' ? PLANKEY : PLANBAR);
+}
+function yearFig() {
+  const cs = S.counter == null ? null : S.counter, all = M.daily({ from: 0, to: M.N - 1, counter: cs });
+  const cells = all.map(x => {
+    const day = M.days[x.d], evs = M.events.filter(e => x.d >= e.a && x.d <= e.b && e.kind !== 'cost' && (cs == null || e.cs.includes(cs))), v = x.vsPlan, k = Math.min(1, Math.abs(v) / .2);
+    const fill = day.closed ? 'none' : Math.abs(v) < .02 ? 'var(--mid)' : `color-mix(in oklab, var(${v > 0 ? '--sales' : '--loss'}) ${Math.round(18 + 82 * k)}%, var(--mid))`;
+    return { d: x.d, day: +x.date.slice(8), row: M.months.findIndex(m => m.from <= x.d && m.to >= x.d), fill, dim: x.d < S.from || x.d > S.to, mark: evs.length > 0, tip: `${dfmt(x.date, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}\n${day.closed ? 'Closed' : `${eur(x.sales)}, ${sign(v)} against plan`}${evs.length ? '\n' + evs.map(e => e.name).join(', ') : ''}${day.holiday ? '\n' + day.holiday : ''}` };
+  });
+  return fig('The whole year, day by day', 'Blue days beat the plan and red days missed it. Select any day to see why.', w => year(w, M.months.map(m => mfmt(m.key)), cells, { label: 'Sales against plan for each day of the year' }),
+    () => [['Date', 'Net sales', 'Plan', 'Difference'], all.filter(x => !M.days[x.d].closed).map(x => [dfmt(x.date), n(eur(x.sales)), n(eur(x.plan)), n(sign(x.vsPlan))])],
+    '<span><i style="background:var(--loss)"></i>20% or more under plan</span><span><i style="background:var(--mid)"></i>Within 2%</span><span><i style="background:var(--sales)"></i>20% or more over plan</span><span><i style="background:var(--ink);width:6px;height:6px;border-radius:50%;vertical-align:middle"></i>Something in the branch diary</span>');
+}
+const actionList = (f, k = 5) => { const a = M.actions(f).filter(x => x.value >= 1).slice(0, k); return a.length ? `<ul class="acts">${a.map(x => `<li><b>${eur(x.value)}</b><div><h3>${esc(x.title)}</h3><p>${esc(x.why)}</p><small>For the ${x.who.toLowerCase()}</small></div></li>`).join('')}</ul>` : '<p class="note gap">Nothing stands out in this period. Choose a longer period to see patterns.</p>'; };
+const lossFig = f => { const l = M.losses(f), tot = l.reduce((a, x) => a + x.value, 0); return fig('Where money was lost', `${eur(tot)} in total, by cause`, w => hbars(w, l.map(x => ({ label: x.name, value: x.value, tip: `${x.name}\n${eur(x.value)}, ${pct(tot ? x.value / tot : 0, 0)} of the loss\n${x.how}` })), { fmt: eurK, color: 'var(--loss)', label: 'Money lost by cause' }), () => [['Cause', 'Lost', 'How it is measured'], l.map(x => [x.name, n(eur(x.value)), x.how])]); };
+
+// ---------- pages ----------
+const V = {
+  overview() {
+    const f = F(), t = M.totals(f), h = M.health(f), hd = M.headline(f), pv = M.previous(f), p = pv && M.totals(pv), b = M.bridge(f);
+    const whole = S.counter == null, delta = (v, o, up = true) => { if (o == null || !isFinite(v / o)) return ''; const d = v / o - 1; return ` <span class="${Math.abs(d) < .005 ? '' : (d > 0) === up ? 'up' : 'down'}">${sign(d)}</span> on the ${S.to - S.from + 1} days before`; };
+    const drags = [['rain', b.rain, 'rainy days'], ['hot', b.hot, 'days above 30 °C'], ...Object.entries(b.events).map(([id, v]) => [id, v, M.eventById[id].name.toLowerCase()]), ['out', b.soldOut, 'empty shelves'], ['q', b.queue, 'queues'], ['disc', b.discount, 'discounts']].filter(x => x[1] < 0).sort((a, b) => a[1] - b[1]).slice(0, 3);
+    const bits = drags.map(x => `${x[2]} (${eur(x[1])})`), list = bits.length > 1 ? bits.slice(0, -1).join(', ') + ' and ' + bits.at(-1) : bits[0];
+    return `<section class="lead"><div><h1>${esc(hd.title)}</h1><div class="say">
+      ${list ? `<p>What held sales back most: ${esc(list)}.</p>` : ''}
+      <p>Another view of the same period: ${eur(hd.lost)} of profit was lost inside the branch, equal to ${pct(hd.share)} of sales. The largest part is ${esc({ waste: 'food that was baked but thrown away', idle: 'counter staff beyond what the customer count needed', soldout: 'items that sold out too early', queue: 'customers who left the queue' }[hd.top.id])}, at ${eur(hd.top.value)}.</p>
+      <p>${hd.act ? `${hd.act} of ${h.length} health checks need action now.` : hd.watch ? `Nothing is critical, but ${hd.watch} of ${h.length} health checks need watching.` : 'All health checks are good.'}</p></div></div>
+      <div class="health"><h2>${whole ? 'Branch health' : 'Counter health'}</h2><ul>${h.map(x => `<li><span class="st ${x.level}">${LV[x.level][0]} ${LV[x.level][1]}</span><span>${x.name}</span><strong>${x.value}</strong><small>${x.rule}</small></li>`).join('')}</ul></div></section>
+    <section><dl class="kpis">${[
+      ['Net sales', eurK(t.sales), `${sign(t.vsPlan)} against plan${p ? '<br>' + delta(t.sales, p.sales) : ''}`],
+      whole ? ['Operating profit', eurK(t.profit), `${pct(t.margin)} of sales`] : ['Counter contribution', eurK(t.contribution), 'before rent, bakers and energy'],
+      ['Customers served', num(t.served), p ? delta(t.served, p.served) : `${num(t.served / M.daily(f).filter(x => x.served).length || 0)} a day`],
+      ['Average spend', eur(t.basket, 2), p ? delta(t.basket, p.basket) : 'per customer'],
+      ['Food waste', eurK(t.waste), `${pct(t.thrown / (t.made || 1))} of items baked`],
+      ['Profit lost', eurK(t.lost), 'waste, sell-outs, queues, idle staff'],
+    ].map(([l, v, d]) => `<div><dt>${l}</dt><dd class="v">${v}</dd><dd class="d">${d}</dd></div>`).join('')}</dl></section>
+    <section>${yearFig()}</section>
+    <section class="two"><div>${lossFig(f)}<p class="note gap">Some waste is normal in a bakery, so not all of this can be recovered.</p><div style="margin-top:44px">${salesFig(f)}</div></div>
+      <div><h2>What to do next</h2><p class="sub">Largest first. Each amount is what the problem cost in this period, so it is the most the fix could have saved.</p>${actionList(f)}</div></section>`;
+  },
+
+  why() {
+    const f = F(), b = M.bridge(f), rows = [{ label: 'Plan', value: b.plan, total: 1 }, { label: 'Everyday demand', value: b.underlying, note: 'The plan already allows for typical losses,\nso normal demand sits above it' }];
+    if (b.rain) rows.push({ label: 'Rainy days', value: b.rain }); if (b.hot) rows.push({ label: 'Days above 30 °C', value: b.hot });
+    for (const [id, v] of Object.entries(b.events)) rows.push({ label: M.eventById[id].name, value: v, note: M.eventById[id].note });
+    rows.push({ label: 'Sold out', value: b.soldOut }, { label: 'Customers left the queue', value: b.queue }); if (b.discount) rows.push({ label: 'Discounts given', value: b.discount });
+    rows.push({ label: 'Net sales', value: b.sales, total: 1 });
+    const evs = M.events.filter(e => e.a <= S.to && e.b >= S.from && (S.counter == null || e.cs.includes(S.counter))).map(M.eventImpact);
+    const ds = M.daily(f).filter(x => !M.days[x.d].closed), worst = [...ds].sort((a, b) => (a.sales - a.plan) - (b.sales - b.plan)).slice(0, 8), best = [...ds].sort((a, b) => (b.sales - b.plan) - (a.sales - a.plan)).slice(0, 5);
+    const dayT = l => `<div class="tw"><table><thead><tr><th>Day</th><th class="n">Against plan</th><th>Main reason</th></tr></thead><tbody>${l.map(x => { const under = x.sales < x.plan, r = M.dayReasons(x.d, S.counter).reasons.filter(q => q.value === null || (q.value < 0) === under); return `<tr><td><button type="button" data-day="${x.d}">${dfmt(x.date, { weekday: 'short', day: 'numeric', month: 'short' })}</button></td><td class="n">${eur(x.sales - x.plan)}</td><td>${esc((r[0] || { text: 'Ordinary change in demand.' }).text)}</td></tr>`; }).join('')}</tbody></table></div>`;
+    const gap = b.sales - b.plan;
+    return `<section><h1>${gap < 0 ? `Why sales ended ${eur(-gap)} under plan` : `Why sales ended ${eur(gap)} over plan`}</h1><p class="sub gap">Each step adds or removes sales, and together they lead exactly from the plan to the result.</p></section>
+    <section class="two">${fig('From plan to actual sales', 'Bars start above zero so that the steps are visible', w => waterfall(w, rows, { fmt: eurK, label: 'Steps from plan to net sales' }), () => [['Step', 'Amount'], rows.map(r => [r.label, n(eur(r.value))])], '<span><i style="background:var(--sales)"></i>Added sales</span><span><i style="background:var(--loss)"></i>Removed sales</span>')}
+    <div><h2>What happened in the branch</h2><p class="sub">Effect on profit over each event's full length, compared with normal days.</p>${evs.length ? `<ul class="reasons">${evs.sort((a, b) => a.profit - b.profit).map(e => `<li><div><strong>${esc(e.name)}</strong>, ${dfmt(e.from, { day: 'numeric', month: 'short' })} to ${dfmt(e.to, { day: 'numeric', month: 'short' })}<br><span class="note">${esc(e.note)}${e.discount ? ` ${e.profit < 0 ? `The offer lost money: ${eur(e.discount)} in discounts brought only ${eur(e.demand)} of extra demand.` : `The offer paid off: ${eur(e.discount)} in discounts brought ${eur(e.demand)} of extra demand.`}` : ''}</span></div><b class="${e.profit < 0 ? 'down' : 'up'}">${e.profit > 0 ? '+' : ''}${eur(e.profit)}</b></li>`).join('')}</ul>` : '<p class="note gap">The diary has no entries in this period.</p>'}</div></section>
+    <section class="two"><div><h2>Days that missed the plan most</h2><p class="sub">Select a day for the full explanation.</p>${dayT(worst)}</div><div><h2>Days that beat the plan most</h2><p class="sub">Worth repeating where possible.</p>${dayT(best)}</div></section>`;
+  },
+
+  products() {
+    const f = F(), ps = M.byProduct(f), tot = ps.reduce((a, x) => a + x.sales, 0), top = ps[0], low = ps.at(-1), n5 = ps.slice(0, 5).reduce((a, x) => a + x.sales, 0) / tot;
+    const cols = [['name', 'Product'], ['sales', 'Net sales'], ['units', 'Sold'], ['unitMargin', 'Earned per item'], ['profit', 'Profit after waste'], ['wasteShare', 'Thrown away'], ['soldOutRate', 'Days sold out'], ['lost', 'Cost of waste and sell-outs']];
+    const sorted = [...ps].sort((a, b) => (sort.key === 'name' ? a.name.localeCompare(b.name) : a[sort.key] - b[sort.key]) * sort.dir);
+    const names = new Set([...ps.slice(0, 7), ...ps.slice(-3), ...[...ps].sort((a, b) => b.unitMargin - a.unitMargin).slice(0, 4)].map(x => x.p));
+    const bars = (l, t, s) => fig(t, s, w => hbars(w, l.map(x => ({ label: x.name, value: x.sales, attr: `data-p="${x.p}"`, tip: `${x.name}\nNet sales ${eur(x.sales)}\n${num(x.units)} sold\nSelect to see why` })), { fmt: eurK, label: t, max: ps[0].sales }), () => [['Product', 'Net sales', 'Sold'], l.map(x => [x.name, n(eur(x.sales)), n(num(x.units))])]);
+    return `<section><h1>${esc(top.name)} sells most, ${esc(low.name)} least</h1><p class="sub gap">The top five products bring ${pct(n5, 0)} of sales. Select any product to see why it sells much or little.</p></section>
+    <section class="two">${bars(ps.slice(0, 8), 'Best sellers', 'Net sales')}${bars(ps.slice(-8).reverse(), 'Slowest sellers', 'Net sales, on the same scale as the best sellers')}</section>
+    <section>${fig('Popular or profitable?', 'Products at the top right sell often and earn well. Those at the bottom left do neither.', w => scatter(w, ps.map(x => ({ p: x.p, name: x.name, x: x.units, y: x.unitMargin, tip: `${x.name}\n${num(x.units)} sold\n${eur(x.unitMargin, 2)} earned per item` })), { xf: v => num(v), yf: v => eur(v, v % 1 ? 1 : 0), xl: 'Items sold', yl: 'Earned per item after ingredients', named: p => names.has(p.p), label: 'Items sold and earnings per item for each product' }), () => [['Product', 'Sold', 'Earned per item'], ps.map(x => [x.name, n(num(x.units)), n(eur(x.unitMargin, 2))])])}</section>
+    <section><h2>All products</h2><p class="sub">Select a column title to sort.</p><div class="tw gap" tabindex="0" role="region" aria-label="All products"><table id="ptable"><thead><tr>${cols.map(([k, l], i) => `<th class="${i ? 'n' : ''}" aria-sort="${sort.key === k ? (sort.dir < 0 ? 'descending' : 'ascending') : 'none'}"><button type="button" data-sort="${k}">${l}${sort.key === k ? (sort.dir < 0 ? ' ↓' : ' ↑') : ''}</button></th>`).join('')}</tr></thead><tbody>${sorted.map(x => `<tr><td><button type="button" data-p="${x.p}">${esc(x.name)}</button><br><span class="note">${x.cat}</span></td><td class="n">${eur(x.sales)}</td><td class="n">${num(x.units)}</td><td class="n">${eur(x.unitMargin, 2)}</td><td class="n">${eur(x.profit)}</td><td class="n">${x.fresh ? pct(x.wasteShare) : 'Made to order'}</td><td class="n">${x.fresh ? pct(x.soldOutRate, 0) : 'Made to order'}</td><td class="n">${eur(x.lost)}</td></tr>`).join('')}</tbody></table></div></section>`;
+  },
+
+  counters() {
+    const f = F(), cs = M.byCounter(f), [a, b] = cs, best = [...cs].sort((x, y) => y.contribution / y.sales - x.contribution / x.sales), viaRow = c => { const l = M.byProduct({ ...f, counter: c }).filter(x => x.cat === 'Viennoiserie'); return { waste: l.reduce((s, x) => s + x.waste, 0), missed: l.reduce((s, x) => s + x.missedProfit, 0), rate: l.reduce((s, x) => s + x.thrown, 0) / l.reduce((s, x) => s + x.made, 0) }; }, va = viaRow(0), vb = viaRow(1);
+    const rows = [['Net sales', x => eur(x.sales)], ['Against plan', x => sign(x.vsPlan)], ['Customers served', x => num(x.served)], ['Average spend', x => eur(x.basket, 2)], ['Contribution', x => eur(x.contribution)], ['Contribution, share of sales', x => pct(x.contribution / (x.sales || 1))], ['Staff cost, share of sales', x => pct(x.labourRate)], ['Waste, share of sales', x => pct(x.wasteRate)], ['Demand served from stock', x => pct(x.available)], ['Customers lost to queues', x => pct(x.queueRate)], ['Money lost', x => eur(x.lost)]];
+    const mx = Math.max(...cs.flatMap(c => series({ ...f, counter: c.c }).rows.map(r => Math.max(r.value, r.plan))));
+    return `<section><h1>${esc('T' + M.at(best[0].c).slice(1))} keeps the most of each euro, ${esc(M.at(best.at(-1).c))} the least</h1><p class="sub gap">Contribution is what a counter leaves after ingredients, waste and its own staff. This page always shows all five counters.</p></section>
+    <section class="two">${fig('Contribution by counter', 'Euros left after ingredients, waste and counter staff', w => hbars(w, [...cs].sort((x, y) => y.contribution - x.contribution).map(x => ({ label: x.name, value: Math.max(0, x.contribution), tip: `${x.name}\nContribution ${eur(x.contribution)}\n${pct(x.contribution / x.sales)} of its sales` })), { fmt: eurK, label: 'Contribution by counter' }), () => [['Counter', 'Contribution'], cs.map(x => [x.name, n(eur(x.contribution))])])}
+    <div><h2>The two croissant bars</h2><p class="gap">The street bar threw away ${pct(va.rate, 0)} of its pastries, worth ${eur(va.waste)}. The station bar threw away ${pct(vb.rate, 0)}.</p><p class="gap">Empty shelves cost the station bar ${eur(vb.missed)} in profit, against ${eur(va.missed)} at the street bar.</p><p class="gap">${va.rate > vb.rate && vb.missed > va.missed ? 'The reason is the bake plan. The street bar gets more than it can sell, while the station bar gets less than its commuters want in the morning.' : 'In this period the usual imbalance between the two bars is not visible.'}</p></div></section>
+    <section><h2>Side by side</h2><div class="tw gap" tabindex="0" role="region" aria-label="Counter comparison"><table><thead><tr><th></th>${cs.map(c => `<th class="n">${esc(c.name)}</th>`).join('')}</tr></thead><tbody>${rows.map(([l, g]) => `<tr><td>${l}</td>${cs.map(c => `<td class="n">${g(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div></section>
+    <section><h2>Sales of each counter against plan</h2><p class="sub">All on the same scale</p><div class="three gap">${cs.map(c => { const s = series({ ...f, counter: c.c }), r = withTip(s); return fig(c.name, `${sign(c.vsPlan)} against plan`, w => s.unit === 'day' ? line(w, r.map(x => ({ ...x, attr: '' })), { fmt: eurK, height: 180, max: mx, label: c.name }) : columns(w, r, { fmt: eurK, height: 180, max: mx, label: c.name }), () => [['Period', 'Net sales', 'Plan'], r.map(x => [x.label, n(eur(x.value)), n(eur(x.plan))])]); }).join('')}</div></section>`;
+  },
+
+  time() {
+    const f = F(), H = HOURS.map(h => h + ''), g = M.heat(f, heatKey), nm = { sales: 'Net sales', customers: 'Customers arriving', walkaways: 'Customers who left the queue' }[heatKey], ft = heatKey === 'sales' ? v => eur(v) : v => v.toFixed(1), color = heatKey === 'walkaways' ? '220, 60, 61' : undefined;
+    let bd = 0, bh = 0; g.forEach((r, i) => r.forEach((v, j) => { if (v > g[bd][bh]) { bd = i; bh = j; } }));
+    const cnt = Array(7).fill(0); for (let d = f.from; d <= f.to; d++) if (!M.days[d].closed) cnt[M.days[d].dow]++;
+    const wd = DOW.map((l, i) => { const t = { s: 0, p: 0, w: 0, m: 0 }; for (const x of M.daily(f)) if (M.days[x.d].dow === i) { t.s += x.sales; t.p += x.plan; t.w += x.waste; t.m += x.missedProfit + x.queueProfit; } const k = cnt[i] || 1; return { label: l, s: t.s / k, p: t.p / k, w: t.w / k, m: t.m / k }; }).filter((_, i) => cnt[i]);
+    const small = (k, t, s) => fig(t, s, w => columns(w, wd.map(x => ({ label: x.label, value: x[k] })), { fmt: eurK, color: 'var(--loss)', height: 210, label: t, max: Math.max(...wd.flatMap(x => [x.w, x.m])) }), () => [['Weekday', 'Average'], wd.map(x => [x.label, n(eur(x[k]))])]);
+    return `<section><h1>${g[bd][bh] ? (heatKey === 'sales' ? 'Sales peak' : heatKey === 'customers' ? 'Most customers come' : 'Queues cost the most customers') + ` on ${DOWL[bd]}s from ${H[bh]}:00` : 'No customers were lost to queues in this period'}</h1></section>
+    <section><div class="sel noprint" style="margin:0 0 18px"><label>Show <select id="heatkey"><option value="sales">Net sales</option><option value="customers">Customers arriving</option><option value="walkaways">Customers who left the queue</option></select></label></div>
+    ${fig(nm + ' by weekday and hour', 'Average per hour. Darker means more.', w => heatmap(w, g, DOW, H, { fmt: ft, color, label: nm, tipFor: (i, j, v) => `${DOWL[i]}, ${H[j]}:00 to ${+H[j] + 1}:00\n${ft(v)} on average` }), () => [['Weekday', ...H.map(h => h + ':00')], g.map((r, i) => [DOWL[i], ...r.map(v => n(ft(v)))])])}</section>
+    <section class="three">${fig('Average day', 'Net sales and plan', w => columns(w, wd.map(x => ({ label: x.label, value: x.s, plan: x.p, tip: `${x.label}\nNet sales ${eur(x.s)}\nPlan ${eur(x.p)}` })), { fmt: eurK, height: 210, label: 'Sales by weekday' }), () => [['Weekday', 'Net sales', 'Plan'], wd.map(x => [x.label, n(eur(x.s)), n(eur(x.p))])], PLANBAR)}${small('w', 'Waste per day', 'Ingredient cost of items thrown away')}${small('m', 'Profit missed per day', 'Sell-outs and queues, same scale as waste')}</section>
+    <section>${yearFig()}</section>`;
+  },
+
+  losses() {
+    const f = F(), l = M.losses(f), t = M.totals(f), pt = M.patterns(f), open = M.daily(f).filter(x => !M.days[x.d].closed).length, ser = series(f), mk = { waste: x => x.waste, idle: x => x.idle, soldout: x => x.missedProfit, queue: x => x.queueProfit }, mx = Math.max(...ser.rows.flatMap(r => l.map(x => mk[x.id](r.t))));
+    const cs = M.byCounter(f).map(c => ({ ...c, lost: c.lost })).filter(c => S.counter == null || c.c === S.counter), P = M.products, C = M.counters;
+    const top = (rows, head, map) => rows.length ? `<div class="tw"><table><thead><tr>${head.map((h, i) => `<th class="${i ? 'n' : ''}">${h}</th>`).join('')}</tr></thead><tbody>${rows.slice(0, 6).map(r => `<tr>${map(r).map((c, i) => `<td class="${i ? 'n' : ''}">${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : '<p class="note gap">None in this period.</p>';
+    const pc = x => `<button type="button" data-p="${x.p}">${esc(P[x.p].name)}</button><br><span class="note">${esc(C[x.c].name)}</span>`, hc = x => `${esc(C[x.c].name)}<br><span class="note">${x.h}:00 to ${x.h + 1}:00</span>`;
+    return `<section><h1>${eur(t.lost)} of profit was lost, the largest part to ${({ waste: 'waste', idle: 'quiet hours', soldout: 'empty shelves', queue: 'queues' })[l[0].id]}</h1><p class="sub gap">That is ${pct(t.lost / (t.sales || 1))} of sales. Rent, wages for needed staff and ingredients of sold items are not counted here.</p></section>
+    <section class="two">${lossFig(f)}${fig('Money lost by counter', 'All four causes together', w => hbars(w, [...cs].sort((a, b) => b.lost - a.lost).map(c => ({ label: c.name, value: c.lost, tip: `${c.name}\nWaste ${eur(c.waste)}\nIdle staff ${eur(c.idle)}\nSold out ${eur(c.missedProfit)}\nQueues ${eur(c.queueProfit)}` })), { fmt: eurK, color: 'var(--loss)', label: 'Money lost by counter' }), () => [['Counter', 'Waste', 'Idle staff', 'Sold out', 'Queues', 'Total'], cs.map(c => [c.name, n(eur(c.waste)), n(eur(c.idle)), n(eur(c.missedProfit)), n(eur(c.queueProfit)), n(eur(c.lost))])])}</section>
+    <section><h2>When each loss happened</h2><p class="sub">All four on the same scale</p><div class="two gap">${l.map(x => fig(x.name, x.how, w => columns(w, ser.rows.map(r => ({ label: r.label, value: mk[x.id](r.t), attr: r.attr })), { fmt: eurK, color: 'var(--loss)', height: 180, max: mx, label: x.name }), () => [['Period', 'Lost'], ser.rows.map(r => [r.label, n(eur(mk[x.id](r.t)))])])).join('')}</div></section>
+    <section class="two"><div><h2>Most thrown away</h2>${top(pt.waste, ['Product and counter', 'Cost'], x => [pc(x), eur(x.value)])}</div><div><h2>Most missed when sold out</h2>${top(pt.soldout, ['Product and counter', 'Days', 'Usually empty from', 'Lost profit'], x => [pc(x), `${x.days} of ${open}`, Object.entries(x.hours).sort((a, b) => b[1] - a[1])[0][0] + ':00', eur(x.value)])}</div>
+    <div><h2>Hours with too few staff</h2>${top(pt.queue, ['Counter and hour', 'Days', 'Lost profit'], x => [hc(x), `${x.days} of ${open}`, eur(x.value)])}</div><div><h2>Hours with too many staff</h2>${top(pt.idle, ['Counter and hour', 'Days', 'Extra cost'], x => [hc(x), `${x.days} of ${open}`, eur(x.value)])}</div></section>`;
+  },
+
+  shift() {
+    const c = shift.counter, bp = M.bakePlan(c, shift.dow), sp = M.staffPlan(c, shift.dow), ch = v => v > 0 ? `<span class="st">Bake ${v} more</span>` : v < 0 ? `<span class="st">Bake ${-v} fewer</span>` : 'Keep', cats = [...new Set(bp.map(x => x.cat))];
+    return `<section><h1>What to bake and who to schedule</h1><p class="sub gap">For the next ordinary ${DOWL[shift.dow]}, based on the last eight at this counter up to ${dfmt(M.days[M.N - 1].date)}.</p>
+    <div class="sel noprint"><label>Counter <select id="shc">${M.counters.map((x, i) => `<option value="${i}" ${i === c ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label><label>Weekday <select id="shd">${DOWL.map((x, i) => `<option value="${i}" ${i === shift.dow ? 'selected' : ''}>${x}</option>`).join('')}</select></label><button type="button" class="plain" id="print">Print this plan</button></div></section>
+    <section><h2>Bake plan for ${esc(M.at(c))}</h2><p class="sub">The suggestion weighs the cost of one leftover against the profit of one missed sale.</p><div class="tw gap"><table id="bake"><thead><tr><th>Product</th><th class="n">Suggested</th><th>Change</th><th class="n">Baked now</th><th class="n">Customers wanted</th><th class="n">Sold out</th></tr></thead><tbody>${cats.map(k => bp.filter(x => x.cat === k).map(x => `<tr><td>${esc(x.name)}</td><td class="n"><strong>${x.suggest}</strong></td><td class="nw">${ch(x.change)}</td><td class="n">${x.baked}</td><td class="n">${x.demand}</td><td class="n">${x.soldOut} of ${x.n} days</td></tr>`).join('')).join('')}</tbody></table></div></section>
+    <section><h2>Staff by hour</h2><p class="sub">One person here serves about ${M.counters[c].cap} customers an hour.</p><div class="tw gap"><table id="staff"><thead><tr><th>Hour</th><th class="n">Customers</th><th class="n">Scheduled</th><th class="n">Needed</th><th>Change</th></tr></thead><tbody>${sp.map(x => `<tr><td class="nw">${x.h}:00 to ${x.h + 1}:00</td><td class="n">${num(x.arrivals)}</td><td class="n">${x.staff}</td><td class="n">${x.need}</td><td>${x.need > x.staff ? `<span class="st act">Add ${x.need - x.staff}</span>` : x.need < x.staff ? `<span class="st">Free ${x.staff - x.need} for another counter</span>` : 'Keep'}</td></tr>`).join('')}</tbody></table></div></section>`;
+  },
+
+  data() {
+    const defs = [['Net sales', 'What customers paid, without VAT and after discounts.'], ['Plan', "The target for each counter and day. It follows season, weekday, public holidays and school breaks, and already allows for typical losses. It doesn't know about weather or events."], ['Operating profit', `Net sales minus ingredients, waste, counter staff at €${M.raw.branch.labourRate} an hour, and ${eur(M.raw.branch.fixedPerMonth)} a month for rent, energy, bakers, administration and brand fees.`], ['Contribution', 'Net sales minus ingredients, waste and counter staff. Used when one counter is selected.'], ['Baked but thrown away', 'Ingredient cost of unsold fresh items. Nothing is carried over to the next day.'], ['Sold out too early', 'Price minus ingredients for each item customers wanted after the shelf was empty. In a real shop this must be estimated, because a till does not record it.'], ['Customers left the queue', 'Expected spend of customers who walked away, minus ingredients. A real shop would need a door counter for this.'], ['More staff than needed', 'Counter hours above the number needed to serve the customers who came, with 15% spare time. At least one person always stays.'], ['Everyday demand', 'Demand on days with no diary entry and no rain of 4 mm or more or heat of 30 °C or more. On a day with a diary entry, the whole difference is assigned to that entry.']];
+    return `<section><h1>Every number here is simulated</h1><div class="say" style="display:grid;gap:12px;margin-top:16px"><p>A computer program invented this year of sales for a branch in Landstraße, the 3rd district of Vienna. Prices, costs, weather, events and results are made up. Nothing comes from Paul, and none of it should be used to judge the real company.</p><p>The data covers ${dfmt(M.days[0].date)} to ${dfmt(M.days[M.N - 1].date)}, with ${M.counters.length} counters, ${M.products.length} products and ${num(M.totals({ from: 0, to: M.N - 1 }).served)} customers.</p></div></section>
+    <section><h2>Download the data you see</h2><p class="sub">CSV files for the selected period and counter. They open in Excel.</p><div class="sel"><button type="button" class="plain" data-csv="days">Sales by day</button><button type="button" class="plain" data-csv="products">Sales by product</button><button type="button" class="plain" data-csv="counters">Results by counter</button></div></section>
+    <section><h2>What the terms mean</h2><dl class="defs">${defs.map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join('')}</dl></section>`;
+  },
+};
+
+// ---------- drawers ----------
+function openDrawer(html) { const d = $('#drawer'); d.innerHTML = `<button type="button" class="plain close" data-close>Close</button>${html}`; if (!d.open) d.showModal(); d.scrollTop = 0; paint(d); }
+function dayDrawer(d) {
+  const x = M.days[d], { t, reasons } = M.dayReasons(d, S.counter), who = S.counter == null ? '' : `, ${M.counters[S.counter].name}`;
+  if (x.closed) return openDrawer(`<h2 id="dtitle">${dfmt(x.date, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</h2><p class="gap">The branch was closed.</p>`);
+  const hrs = HOURS.map(h => ({ label: h + '', value: 0 })); for (const r of M.raw.hourly) if (r[0] === d && (S.counter == null || r[1] === S.counter)) hrs[r[2] - 6].value += r[5];
+  openDrawer(`<h2 id="dtitle">${dfmt(x.date, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}${esc(who)}</h2>
+  <p class="gap"><strong>${eur(t.sales)}</strong> net sales, <strong class="${t.vsPlan < 0 ? 'down' : 'up'}">${sign(t.vsPlan)}</strong> against a plan of ${eur(t.plan)}.</p><p class="note">${x.temp} °C, ${x.rain ? x.rain + ' mm rain' : 'dry'}${x.holiday ? ', ' + x.holiday : ''}${x.break ? ', school break' : ''}. ${num(t.served)} customers.</p>
+  <section><h3>Why</h3><ul class="reasons">${reasons.map(r => `<li><span>${esc(r.text)}</span><b class="${r.value == null ? '' : r.value < 0 ? 'down' : 'up'}">${r.value == null ? 'Shown below' : (r.value > 0 ? '+' : '') + eur(r.value)}</b></li>`).join('')}</ul></section>
+  <section>${fig('Sales through the day', 'Net sales by hour', w => columns(w, hrs.map(h => ({ ...h, tip: `${h.label}:00 to ${+h.label + 1}:00\n${eur(h.value)}` })), { fmt: eurK, height: 200, label: 'Sales by hour' }), () => [['Hour', 'Net sales'], hrs.map(h => [h.label + ':00', n(eur(h.value))])])}</section>
+  <section>${lossFig({ from: d, to: d, counter: S.counter })}</section>`);
+}
+function productDrawer(p) {
+  const f = F(), x = M.productWhy(p, f); if (!x) return; const hrs = M.productHours(p), cnt = Array(7).fill(0); for (let d = f.from; d <= f.to; d++) if (!M.days[d].closed) cnt[M.days[d].dow]++;
+  const ms = S.to - S.from > 62 ? M.byMonth(f).map(m => ({ label: mfmt(m.key), value: (M.byProduct({ ...f, from: m.from, to: m.to }).find(y => y.p === p) || { units: 0 }).units })) : null;
+  const c = (t, s, rows) => fig(t, s, w => columns(w, rows, { fmt: v => num(v), height: 180, label: t }), () => [['', 'Pieces'], rows.map(r => [r.label, n(num(r.value))])]);
+  openDrawer(`<h2 id="dtitle">${esc(x.name)}</h2><p class="gap"><strong>${eur(x.sales)}</strong> net sales from ${num(x.units)} pieces at a list price of ${eur(x.price, 2)}.</p>
+  <section><h3>Why it sells like this</h3><ul class="reasons">${x.reasons.map(r => `<li><span>${esc(r)}</span></li>`).join('')}</ul></section>
+  ${ms ? `<section>${c('Pieces sold each month', '', ms)}</section>` : ''}<section>${c('Average pieces by weekday', '', DOW.map((l, i) => ({ label: l, value: cnt[i] ? x.dow[i] / cnt[i] : 0 })))}</section><section>${c('Pieces sold by hour', 'Whole year, all counters', HOURS.map((h, i) => ({ label: h + '', value: hrs[i] })))}</section>`);
+}
+
+// ---------- state and events ----------
+const presets = () => [['year', 'Full year', 0, M.N - 1], ['7', 'Last 7 days', M.N - 7, M.N - 1], ['28', 'Last 28 days', M.N - 28, M.N - 1], ['91', 'Last 13 weeks', M.N - 91, M.N - 1], ...M.months.map(m => [m.key, mfmt(m.key, { month: 'long', year: 'numeric' }), m.from, m.to]).reverse()];
+function readHash() {
+  const [pg, q] = location.hash.replace(/^#\/?/, '').split('?'), u = new URLSearchParams(q || ''); S.page = V[pg] ? pg : 'overview';
+  const d = (k, def) => { const v = u.get(k); const i = v && /^\d{4}-\d\d-\d\d$/.test(v) ? M.dayOf(v) : def; return Number.isFinite(i) ? Math.min(M.N - 1, Math.max(0, i)) : def; };
+  S.from = d('from', 0); S.to = d('to', M.N - 1); if (S.from > S.to) [S.from, S.to] = [S.to, S.from];
+  const c = M.counters.findIndex(x => x.id === u.get('counter')); S.counter = c < 0 ? null : c;
+  S.preset = (presets().find(p => p[2] === S.from && p[3] === S.to) || ['custom'])[0];
+}
+const hash = (o = {}) => { const s = { ...S, ...o }, u = new URLSearchParams(); if (s.from !== 0 || s.to !== M.N - 1) { u.set('from', M.days[s.from].date); u.set('to', M.days[s.to].date); } if (s.counter != null) u.set('counter', M.counters[s.counter].id); return `#/${s.page}${u.size ? '?' + u : ''}`; };
+const go = o => { const h = hash(o); if (h === location.hash) render(); else location.hash = h; };
+let custom = false;
+function chrome() {
+  $('#nav').innerHTML = PAGES.map(([id, l]) => `<a href="${hash({ page: id })}" ${id === S.page ? 'aria-current="page"' : ''}>${l}</a>`).join('');
+  const showC = custom || S.preset === 'custom', a = M.days[0].date, b = M.days[M.N - 1].date;
+  $('#filters').hidden = S.page === 'shift';
+  $('#filters').innerHTML = `<label>Period <select id="fp">${presets().map(p => `<option value="${p[0]}" ${!showC && p[0] === S.preset ? 'selected' : ''}>${p[1]}</option>`).join('')}<option value="custom" ${showC ? 'selected' : ''}>Choose dates</option></select></label>${showC ? `<label>From <input type="date" id="fa" min="${a}" max="${b}" value="${M.days[S.from].date}"></label><label>to <input type="date" id="fb" min="${a}" max="${b}" value="${M.days[S.to].date}"></label>` : ''}<label>Counter <select id="fc"><option value="">Whole branch</option>${M.counters.map((c, i) => `<option value="${i}" ${i === S.counter ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label><output>${dfmt(M.days[S.from].date)} to ${dfmt(M.days[S.to].date)}</output>`;
+}
+function render(keepScroll) {
+  const y = scrollY, id = document.activeElement?.id; figs = []; chrome();
+  const open = M.daily(F()).some(x => !M.days[x.d].closed);
+  $('#main').innerHTML = open || S.page === 'shift' || S.page === 'data' ? V[S.page]() : '<section><h1>The branch was closed</h1><p class="gap">There are no sales on the chosen dates. Choose a longer period above.</p></section>';
+  const hk = $('#heatkey'); if (hk) hk.value = heatKey;
+  $('#main').insertAdjacentHTML('beforeend', '<footer style="margin-top:56px;padding-inline:0">Simulated data for demonstration. An independent project, not made or approved by Paul.</footer>');
+  paint(); document.title = `${PAGES.find(p => p[0] === S.page)[1]}, bakery sales Landstraße (simulated data)`;
+  if (id) document.getElementById(id)?.focus({ preventScroll: true }); if (keepScroll) scrollTo(0, y);
+}
+let page;
+function route() { readHash(); if ($('#drawer').open) $('#drawer').close(); const same = page === S.page; page = S.page; hideTip(); render(same); if (!same) scrollTo(0, 0); }
+
+const tipEl = $('#tip'), hideTip = () => { tipEl.hidden = true; };
+function showTip(el, x, y) { tipEl.textContent = el.dataset.tip; tipEl.hidden = false; const host = $('#drawer').open ? $('#drawer') : document.body; if (tipEl.parentNode !== host) host.append(tipEl); const r = tipEl.getBoundingClientRect(); tipEl.style.left = Math.max(6, Math.min(innerWidth - r.width - 6, x + 14)) + 'px'; tipEl.style.top = (y - r.height - 12 < 6 ? y + 18 : y - r.height - 12) + 'px'; }
+document.addEventListener('pointermove', e => { const el = e.target.closest?.('[data-tip]'); el ? showTip(el, e.clientX, e.clientY) : hideTip(); });
+document.addEventListener('focusin', e => { if (e.target.dataset?.tip && e.target.matches(':focus-visible')) { const r = e.target.getBoundingClientRect(); showTip(e.target, r.left + r.width / 2, r.top); } else hideTip(); });
+document.addEventListener('scroll', hideTip, { passive: true, capture: true });
+
+function activate(e) {
+  const el = e.target.closest?.('[data-day],[data-p],[data-table],[data-sort],[data-close],[data-csv],#print,#theme'); if (!el) { if (e.target === $('#drawer')) $('#drawer').close(); return false; }
+  hideTip(); const d = el.dataset;
+  if (d.day !== undefined) dayDrawer(+d.day); else if (d.p !== undefined) productDrawer(+d.p);
+  else if (d.table !== undefined) { const f = figs[d.table]; f.open = !f.open; el.textContent = f.open ? 'Chart' : 'Table'; el.setAttribute('aria-pressed', f.open); paint(el.closest('.fig')); }
+  else if (d.sort) { sort = { key: d.sort, dir: sort.key === d.sort ? -sort.dir : d.sort === 'name' ? 1 : -1 }; render(true); $(`[data-sort="${d.sort}"]`).focus({ preventScroll: true }); }
+  else if (d.close !== undefined) $('#drawer').close(); else if (d.csv) download(d.csv); else if (el.id === 'print') window.print(); else if (el.id === 'theme') setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
+  return true;
+}
+document.addEventListener('click', activate);
+$('#drawer').addEventListener('close', () => { hideTip(); document.body.append(tipEl); $('#drawer').innerHTML = ''; });
+document.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.closest?.('svg') && activate(e)) e.preventDefault(); });
+document.addEventListener('change', e => {
+  const t = e.target, v = t.value;
+  if (t.id === 'fp') { if (v === 'custom') { custom = true; chrome(); $('#fa').focus(); } else { custom = false; const p = presets().find(x => x[0] === v); go({ from: p[2], to: p[3] }); } }
+  if ((t.id === 'fa' || t.id === 'fb') && v) { let a = M.dayOf($('#fa').value), b = M.dayOf($('#fb').value); if (![a, b].every(x => x >= 0 && x < M.N)) return; if (a > b) t.id === 'fa' ? b = a : a = b; custom = true; go({ from: a, to: b }); }
+  if (t.id === 'fc') go({ counter: v === '' ? null : +v });
+  if (t.id === 'heatkey') { heatKey = v; render(true); } if (t.id === 'shc') { shift.counter = +v; render(true); } if (t.id === 'shd') { shift.dow = +v; render(true); }
+});
+function csvText(kind) {
+  const f = F(), q = v => /[",\n]/.test(v) ? `"${String(v).replace(/"/g, '""')}"` : v, r2 = v => Math.round(v * 100) / 100;
+  const rows = kind === 'days' ? [['date', 'net_sales_eur', 'plan_eur', 'customers', 'waste_eur', 'missed_profit_soldout_eur', 'missed_profit_queue_eur', 'idle_staff_eur'], ...M.daily(f).map(x => [x.date, r2(x.sales), r2(x.plan), x.served, r2(x.waste), r2(x.missedProfit), r2(x.queueProfit), r2(x.idle)])]
+    : kind === 'products' ? [['product', 'category', 'net_sales_eur', 'units_sold', 'units_thrown_away', 'waste_eur', 'missed_units', 'missed_profit_eur'], ...M.byProduct(f).map(x => [x.name, x.cat, r2(x.sales), x.units, x.thrown, r2(x.waste), x.missed, r2(x.missedProfit)])]
+      : [['counter', 'net_sales_eur', 'plan_eur', 'customers', 'contribution_eur', 'money_lost_eur'], ...M.byCounter(f).filter(c => S.counter == null || c.c === S.counter).map(c => [c.name, r2(c.sales), r2(c.plan), c.served, r2(c.contribution), r2(c.lost)])];
+  return ['Simulated data', ...rows.map(r => r.map(q).join(','))].join('\r\n');
+}
+function download(kind) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + csvText(kind)], { type: 'text/csv' })); a.download = `simulated-${kind}-${M.days[S.from].date}-to-${M.days[S.to].date}.csv`; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5e3); }
+function setTheme(t) { document.documentElement.dataset.theme = t; $('#theme').textContent = t === 'dark' ? 'Light mode' : 'Dark mode'; try { localStorage.setItem('theme', t); } catch { /* storage can be blocked */ } }
+
+async function start() {
+  let t = null; try { t = localStorage.getItem('theme'); } catch { /* storage can be blocked */ } setTheme(t || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
+  try { const el = $('#payload'); const raw = el ? JSON.parse(el.textContent) : await (await fetch('data.json')).json(); M = createModel(raw); } catch { $('#main').innerHTML = '<h1>The sales data did not load</h1><p class="gap">Reload the page. If you opened a downloaded copy, use the single-file version, docs/index.html.</p>'; return; }
+  addEventListener('hashchange', route); let w = innerWidth, k; addEventListener('resize', () => { if (innerWidth === w) return; w = innerWidth; clearTimeout(k); k = setTimeout(() => paint(), 120); }); route();
+}
+start();

@@ -1,0 +1,10 @@
+name,kind,from,to,counters,note
+Heavy snow,demand,2026-01-20,2026-01-22,all,Trams disrupted and fewer people on the street.
+Flu wave in the team,operations,2026-02-09,2026-02-20,station bread cafe,One person fewer per busy shift at three counters.
+Oven fault,operations,2026-03-17,2026-03-19,street station bread,"One deck oven down, so less was baked for three days."
+Lunch menu offer,demand,2026-04-13,2026-05-10,bread,10% off sandwiches and quiche.
+Espresso machine down,operations,2026-06-09,2026-06-12,station,The station bar served at about half speed.
+Station passage works,demand,2026-07-06,2026-08-02,station,The passage was partly closed and commuters were rerouted.
+Butter price rise,cost,2026-09-01,2026-11-30,all,"Supplier raised butter, adding 14% to viennoiserie and 8% to pâtisserie ingredients."
+Pâtisserie discount,demand,2026-10-05,2026-10-25,patisserie,20% off all cakes at the pâtisserie counter.
+New coffee kiosk nearby,demand,2026-11-02,2026-11-30,station,A competitor opened at the station entrance.

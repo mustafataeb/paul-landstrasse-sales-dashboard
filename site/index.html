@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bakery sales, Landstraße (simulated data)</title>
+<meta name="description" content="Sales and operations dashboard for a bakery branch. All data is simulated.">
+<meta name="robots" content="noindex">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="sign" role="img" aria-label="Vienna, 3rd district, Landstraße"><span>3., Landstraße</span></div>
+  <div class="who"><strong>Paul Bakery</strong><span>Branch sales and operations</span></div>
+  <p class="sim" id="sim">Simulated data. These are not Paul's real figures.</p>
+  <button type="button" id="theme" class="plain">Dark mode</button>
+</header>
+<nav id="nav" aria-label="Pages"></nav>
+<form id="filters" class="filters" aria-label="Filters" onsubmit="return false"></form>
+<main id="main" tabindex="-1"><p class="note">Loading the year of sales.</p></main>
+<div id="tip" role="status" hidden></div>
+<dialog id="drawer" aria-labelledby="dtitle"></dialog>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

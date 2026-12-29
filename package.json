@@ -1,0 +1,16 @@
+{
+  "name": "paul-landstrasse-sales-dashboard",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Sales and operations dashboard for a bakery branch in Vienna Landstraße. All data is simulated.",
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "generate": "node src/generate.mjs",
+    "build": "node scripts/build.mjs",
+    "start": "node scripts/serve.mjs",
+    "test": "node --test tests/data.test.mjs tests/model.test.mjs",
+    "test:e2e": "node --test tests/e2e.test.mjs tests/e2e-pages.test.mjs tests/e2e-screens.test.mjs"
+  },
+  "devDependencies": { "playwright": "1.63.0" }
+}
