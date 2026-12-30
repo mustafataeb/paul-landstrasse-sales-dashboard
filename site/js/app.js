@@ -245,7 +245,7 @@ function readHash() {
 }
 const hash = (o = {}) => { const s = { ...S, ...o }, u = new URLSearchParams(); if (s.from !== 0 || s.to !== M.N - 1) { u.set('from', M.days[s.from].date); u.set('to', M.days[s.to].date); } if (s.counter != null) u.set('counter', M.counters[s.counter].id); if (s.page === 'today' && S.page === 'today' && ('day' in o || 'role' in o || 'at' in o)) { u.set('role', s.role); if (s.day !== M.lastOpen()) u.set('day', M.days[s.day].date); if (s.role === 'staff') u.set('at', M.counters[s.at].id); }
   return `#/${s.page}${u.size ? '?' + u : ''}`; };
-const go = o => { const h = hash(o); if (h === location.hash) render(); else location.hash = h; };
+const go = o => { const h = hash(o); if (h === location.hash) return render(); history.pushState(null, '', h); route(); };
 let custom = false;
 function chrome() {
   $('#nav').innerHTML = PAGES.map(([id, l]) => `<a href="${hash({ page: id })}" ${id === S.page ? 'aria-current="page"' : ''}>${l}</a>`).join('');
@@ -282,7 +282,8 @@ function activate(e) {
   return true;
 }
 document.addEventListener('click', activate);
-$('#drawer').addEventListener('close', () => { hideTip(); document.body.append(tipEl); $('#drawer').innerHTML = ''; });
+// The close event arrives a moment late, so leave the panel alone if it was opened again in between.
+$('#drawer').addEventListener('close', () => { if ($('#drawer').open) return; hideTip(); document.body.append(tipEl); $('#drawer').innerHTML = ''; });
 document.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.closest?.('svg') && activate(e)) e.preventDefault(); });
 document.addEventListener('change', e => {
   const t = e.target, v = t.value;
