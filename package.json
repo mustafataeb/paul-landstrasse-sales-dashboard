@@ -10,7 +10,7 @@
     "build": "node scripts/build.mjs",
     "start": "node scripts/serve.mjs",
     "test": "node --test tests/data.test.mjs tests/model.test.mjs tests/book.test.mjs",
-    "test:e2e": "node --test tests/e2e.test.mjs tests/e2e-pages.test.mjs tests/e2e-screens.test.mjs tests/e2e-import.test.mjs"
+    "test:e2e": "node --test tests/e2e.test.mjs tests/e2e-pages.test.mjs tests/e2e-screens.test.mjs tests/e2e-import.test.mjs tests/e2e-today.test.mjs"
   },
   "devDependencies": { "playwright": "1.63.0" }
 }

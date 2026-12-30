@@ -4,12 +4,12 @@ import { createModel, eurK } from '../site/js/model.js'; import { toBook } from 
 const { chromium } = createRequire(process.env.PLAYWRIGHT_FROM || import.meta.url)('playwright');
 const root = new URL('..', import.meta.url).pathname, PORT = 4323, URL_ = process.env.BASE_URL || `http://localhost:${PORT}/`, M = createModel(JSON.parse(readFileSync(root + 'site/data.json')));
 let b, p, srv; const errors = [], text = s => p.locator(s).innerText();
-const pages = ['overview', 'why', 'products', 'counters', 'time', 'losses', 'shift', 'import', 'data'];
+const pages = ['today', 'today?role=manager', 'today?role=staff', 'overview', 'why', 'products', 'counters', 'time', 'losses', 'shift', 'import', 'data'];
 const open = async h => { await p.goto('about:blank'); await p.goto(URL_ + '#/' + h); await p.waitForSelector('main h1'); };
-before(async () => { if (!process.env.BASE_URL) { srv = spawn(process.execPath, [root + 'scripts/serve.mjs'], { env: { ...process.env, PORT } }); await new Promise(r => srv.stdout.once('data', r)); } b = await chromium.launch({ executablePath: process.env.CHROME || undefined }); p = await b.newPage({ viewport: { width: 1360, height: 900 } }); p.on('pageerror', e => errors.push(e.message)); p.on('console', m => m.type() === 'error' && !/favicon/.test(m.location().url) && errors.push(m.text())); });
+before(async () => { if (!process.env.BASE_URL) { srv = spawn(process.execPath, [root + 'scripts/serve.mjs'], { env: { ...process.env, PORT } }); await new Promise(r => srv.stdout.once('data', r)); } b = await chromium.launch({ executablePath: process.env.CHROME || undefined }); p = await b.newPage({ viewport: { width: 1360, height: 900 } }); p.setDefaultTimeout(15000); p.on('pageerror', e => errors.push(e.message)); p.on('console', m => m.type() === 'error' && !/favicon/.test(m.location().url) && errors.push(m.text())); });
 after(async () => { await b?.close(); srv?.kill(); });
 
-const mime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', put = (name, buffer) => p.setInputFiles('#file', { name, mimeType: mime, buffer: Buffer.from(buffer) }), done = () => p.waitForSelector('.msg.ok', { timeout: 60000 }), sales = m => eurK(m.totals({ from: 0, to: m.N - 1, counter: null }).sales);
+const mime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', put = (name, buffer) => p.setInputFiles('#file', { name, mimeType: mime, buffer: Buffer.from(buffer) }), done = () => p.waitForSelector('.msg.ok', { timeout: 20000 }), sales = m => eurK(m.totals({ from: 0, to: m.N - 1, counter: null }).sales);
 const clean = async () => { await open('import'); if (await p.locator('[data-sample]').count()) { await p.click('[data-sample]'); await done(); } };
 
 test('clear the dashboard, import the Excel year, and see everything come back', async () => {

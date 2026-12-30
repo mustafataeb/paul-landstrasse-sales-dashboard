@@ -226,16 +226,54 @@ export function createModel(raw) {
     return Object.entries(g).map(([h, r]) => { const m = k => r.reduce((a, x) => a + x[k], 0) / r.length, arr = m(3); return { h: +h, arrivals: arr, staff: Math.round(m(6)), need: need(counter, arr), left: m(3) - m(4) }; });
   }
 
+  // ---------- one day at a time ----------
+  const lastOpen = (d = N - 1) => { while (d > 0 && days[d].closed) d--; return d; };
+  const patternOf = d => days[d].holiday ? 6 : days[d].dow; // public holidays behave like Sundays
+  // The last eight comparable days before this one.
+  function usual(d, counter = null) {
+    const ds = []; for (let i = d - 1; i >= 0 && ds.length < 8; i--) if (!days[i].closed && days[i].dow === patternOf(d) && !days[i].holiday) ds.push(i);
+    if (ds.length < 2) return null;
+    const ts = ds.map(i => totals({ from: i, to: i, counter })), avg = k => ts.reduce((a, t) => a + t[k], 0) / ts.length, hrs = HOURS.map(() => 0);
+    for (const i of ds) eachHour({ from: i, to: i, counter }, h => { hrs[h[2] - HOURS[0]] += h[5] / ds.length; });
+    return { n: ds.length, dow: patternOf(d), sales: avg('sales'), served: avg('served'), waste: avg('waste'), lost: avg('lost'), profit: avg('profit'), basket: avg('sales') / (avg('served') || 1), hours: hrs };
+  }
+  const dayHours = (d, counter = null) => { const r = HOURS.map(() => 0); eachHour({ from: d, to: d, counter }, h => { r[h[2] - HOURS[0]] += h[5]; }); return r; };
+  // Where the day stands among all days in the data, and among its own weekday.
+  function standing(d) {
+    const all = daily({ from: 0, to: N - 1, counter: null }).filter(x => !days[x.d].closed), v = all.find(x => x.d === d).sales, same = all.filter(x => days[x.d].dow === days[d].dow);
+    return { better: all.filter(x => x.sales < v).length / Math.max(1, all.length - 1), rank: same.filter(x => x.sales > v).length + 1, of: same.length, same };
+  }
+  function monthToDate(d) { const m = months.find(x => x.from <= d && x.to >= d), t = totals({ from: m.from, to: d, counter: null }); return { ...m, ...t, days: d - m.from + 1 }; }
+  // The next day to prepare for. Days after the data are assumed open, because their holidays are not known.
+  function nextDay(d) {
+    let i = d + 1; const closed = []; while (i < N && days[i].closed) closed.push(days[i++].date);
+    const known = i < N, date = isoAt(raw.start, i), dow = (new Date(date).getUTCDay() + 6) % 7;
+    return { d: i, date, dow, holiday: known ? days[i].holiday : null, pattern: known ? patternOf(i) : dow, known, closed };
+  }
+  // Everything the team needs for the next day, using only what was known on day d.
+  function prepare(d) {
+    const next = nextDay(d);
+    return { next, counters: counters.map((c, i) => { const staff = staffPlan(i, next.pattern, d), bake = bakePlan(i, next.pattern, d), peak = staff.reduce((a, h) => h.arrivals > (a?.arrivals ?? -1) ? h : a, null); return { c: i, name: c.name, bake, staff, peak, customers: staff.reduce((a, h) => a + h.arrivals, 0), short: staff.filter(h => h.need > h.staff), spare: staff.filter(h => h.need < h.staff) }; }) };
+  }
+  // Blank rows for the next day file: the products and hours each counter had lately, and a plan from the last four such weekdays.
+  function dayTemplate() {
+    const i = N, date = isoAt(raw.start, i), dow = (new Date(date).getUTCDay() + 6) % 7, from = Math.max(0, N - 28), ls = new Map(), hs = new Map(), same = [];
+    for (let d = N - 1; d >= 0 && same.length < 4; d--) if (days[d].dow === dow && !days[d].closed && !days[d].holiday) same.push(d);
+    eachLine({ from, to: N - 1 }, l => ls.set(l[1] * 1e4 + l[2], l)); for (const d of same.length ? same : [lastOpen()]) eachHour({ from: d, to: d }, h => hs.set(h[1] * 100 + h[2], h));
+    const sorted = m => [...m].sort((a, b) => a[0] - b[0]).map(x => x[1]);
+    return { day: { date, dow, holiday: null, closed: false, break: false, temp: null, rain: null, plan: counters.map((_, c) => Math.round(same.reduce((a, d) => a + days[d].plan[c], 0) / (same.length || 1))) }, rows: { lines: sorted(ls), hourly: sorted(hs) } };
+  }
+
   function headline(f) {
     const t = totals(f), h = health(f), act = h.filter(x => x.level === 'act').length, l = losses(f), who = f.counter == null ? 'The branch' : 'T' + at(f.counter).slice(1);
     const near = Math.abs(t.vsPlan) < .005, verb = near ? 'sold in line with plan' : t.vsPlan > 0 ? `sold ${pct(t.vsPlan)} more than planned` : `sold ${pct(-t.vsPlan)} less than planned`;
     return { title: `${who} ${verb}${f.counter == null ? (t.profit >= 0 ? ` and kept ${eur(t.profit)} profit` : ` and lost ${eur(-t.profit)}`) : ''}.`, act, watch: h.filter(x => x.level === 'watch').length, top: l[0], second: l[1], lost: t.lost, share: t.lost / t.sales };
   }
-  return { raw, N, days, products, counters, events: ev, months, totals, daily, byCounter, byMonth, previous, byProduct, heat, productHours, bridge, eventImpact, eventById, losses, patterns, actions, health, dayReasons, productWhy, bakePlan, staffPlan, headline, dayOf, normal, cell, need, at, bars, hours: HOURS };
+  return { raw, N, days, products, counters, events: ev, months, totals, daily, byCounter, byMonth, previous, byProduct, heat, productHours, bridge, eventImpact, eventById, losses, patterns, actions, health, dayReasons, productWhy, bakePlan, staffPlan, headline, dayOf, normal, cell, need, at, bars, hours: HOURS, lastOpen, usual, dayHours, standing, monthToDate, nextDay, prepare, dayTemplate };
 }
 
 export const eur = (v, dp = 0) => (v < 0 ? '−' : '') + '€' + Math.abs(v).toLocaleString('en-GB', { minimumFractionDigits: dp, maximumFractionDigits: dp });
 export const eurK = v => { const a = Math.abs(v), s = v < 0 ? '−€' : '€'; return a >= 1e6 ? s + (a / 1e6).toFixed(2) + 'M' : a >= 1e4 ? s + (a / 1e3).toFixed(a >= 1e5 || a % 1e3 === 0 ? 0 : 1) + 'K' : eur(v); };
 export const pct = (v, dp = 1) => (v < 0 ? '−' : '') + (Math.abs(v) * 100).toFixed(dp) + '%';
-export const sign = (v, dp = 1) => (v >= 0 ? '+' : '−') + (Math.abs(v) * 100).toFixed(dp) + '%';
+export const sign = (v, dp = 1) => (+(v * 100).toFixed(dp) === 0 ? '' : v > 0 ? '+' : '−') + (Math.abs(v) * 100).toFixed(dp) + '%';
 export const plural = n => ({ 'Jambon-beurre': 'jambon-beurres', 'Pain au chocolat': 'pains au chocolat', 'Pain aux raisins': 'pains aux raisins', 'Chausson aux pommes': 'chaussons aux pommes', 'Six-cereal loaf': 'six-cereal loaves', 'Pain de campagne': 'pains de campagne', 'Chicken crudités': 'chicken crudités', 'Baguette tradition': 'baguettes tradition', 'Flûte ancienne': 'flûtes anciennes', 'Mille-feuille': 'mille-feuilles', 'Paris-Brest': 'Paris-Brests', 'Quiche lorraine': 'quiches lorraines' }[n] || n[0].toLowerCase() + n.slice(1) + 's');

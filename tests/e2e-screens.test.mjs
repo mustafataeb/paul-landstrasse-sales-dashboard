@@ -4,9 +4,9 @@ import { createModel, eurK, eur } from '../site/js/model.js';
 const { chromium } = createRequire(process.env.PLAYWRIGHT_FROM || import.meta.url)('playwright');
 const root = new URL('..', import.meta.url).pathname, PORT = 4322, URL_ = process.env.BASE_URL || `http://localhost:${PORT}/`, M = createModel(JSON.parse(readFileSync(root + 'site/data.json')));
 let b, p, srv; const errors = [], text = s => p.locator(s).innerText();
-const pages = ['overview', 'why', 'products', 'counters', 'time', 'losses', 'shift', 'import', 'data'];
+const pages = ['today', 'today?role=manager', 'today?role=staff', 'overview', 'why', 'products', 'counters', 'time', 'losses', 'shift', 'import', 'data'];
 const open = async h => { await p.goto('about:blank'); await p.goto(URL_ + '#/' + h); await p.waitForSelector('main h1'); };
-before(async () => { if (!process.env.BASE_URL) { srv = spawn(process.execPath, [root + 'scripts/serve.mjs'], { env: { ...process.env, PORT } }); await new Promise(r => srv.stdout.once('data', r)); } b = await chromium.launch({ executablePath: process.env.CHROME || undefined }); p = await b.newPage({ viewport: { width: 1360, height: 900 } }); p.on('pageerror', e => errors.push(e.message)); p.on('console', m => m.type() === 'error' && !/favicon/.test(m.location().url) && errors.push(m.text())); });
+before(async () => { if (!process.env.BASE_URL) { srv = spawn(process.execPath, [root + 'scripts/serve.mjs'], { env: { ...process.env, PORT } }); await new Promise(r => srv.stdout.once('data', r)); } b = await chromium.launch({ executablePath: process.env.CHROME || undefined }); p = await b.newPage({ viewport: { width: 1360, height: 900 } }); p.setDefaultTimeout(15000); p.on('pageerror', e => errors.push(e.message)); p.on('console', m => m.type() === 'error' && !/favicon/.test(m.location().url) && errors.push(m.text())); });
 after(async () => { await b?.close(); srv?.kill(); });
 
 test('every chart can be shown as a table', async () => { for (const pg of ['overview', 'why', 'products', 'counters', 'time', 'losses']) { await open(pg); const n = await p.locator('main [data-table]').count(); assert.ok(n); for (let i = 0; i < n; i++) { const c = p.locator('main [data-table]').nth(i); await c.click(); assert.ok(await p.locator('main .fig').nth(i).locator('table').count(), pg + i); await c.click(); } } });

@@ -1,9 +1,9 @@
 // Simulates one year, hour by hour, and writes data/*.csv and site/data.json.
 import { writeFileSync, mkdirSync } from 'node:fs';
 import * as C from './config.mjs';
-import { toBook } from '../site/js/book.js';
+import { toBook, toDayBook } from '../site/js/book.js';
 
-export function simulate(seed = C.SEED) {
+export function simulate(seed = C.SEED, dayCount = C.DAYS) {
   let s = seed >>> 0;
   const rnd = () => { s = (s + 0x6D2B79F5) >>> 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
   const gauss = () => Math.sqrt(-2 * Math.log(1 - rnd())) * Math.cos(2 * Math.PI * rnd());
@@ -57,7 +57,7 @@ export function simulate(seed = C.SEED) {
 
   const days = [], lines = [], hours = [], ph = new Map();
   let ar = 0;
-  for (let d = 0; d < C.DAYS; d++) {
+  for (let d = 0; d < dayCount; d++) {
     const date = iso(d), month = +date.slice(5, 7) - 1, realDow = (new Date(date).getUTCDay() + 6) % 7;
     const holiday = C.HOLIDAYS[date] || null, closed = C.CLOSED.includes(date);
     const dow = holiday ? 6 : realDow, we = dow >= 5;
@@ -128,6 +128,7 @@ export function simulate(seed = C.SEED) {
 const r2 = v => Math.round(v * 100) / 100;
 
 export const EXCEL = 'bakery-landstrasse-simulated-year.xlsx';
+export const DAY_EXCEL = 'simulated-day-file.xlsx';
 export const LINE_COLS = ['day', 'counter', 'product', 'made', 'sold', 'missed', 'sold_out_hour', 'net_sales', 'discount', 'unit_cost'];
 export const HOUR_COLS = ['day', 'counter', 'hour', 'arrivals', 'served', 'net_sales', 'staff', 'walkaway_sales'];
 
@@ -153,5 +154,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   csv('events', ['name', 'kind', 'from', 'to', 'counters', 'note'], C.EVENTS.map(e => [e.name, e.kind, e.from, e.to, e.counters ? e.counters.join(' ') : 'all', e.note]));
   writeFileSync(root + 'site/data.json', JSON.stringify(toPayload(sim)));
   writeFileSync(root + 'data/' + EXCEL, await toBook(JSON.parse(JSON.stringify(toPayload(sim)))));
+  const next = simulate(C.SEED, C.DAYS + 1), last = r => r[0] === C.DAYS; // one more day, as an example day file
+  writeFileSync(root + 'data/' + DAY_EXCEL, await toDayBook(JSON.parse(JSON.stringify(toPayload(sim))), next.days[C.DAYS], { lines: next.lines.filter(last), hourly: next.hours.filter(last) }, true));
   console.log(`${sim.days.length} days, ${sim.lines.length} product rows, ${sim.hours.length} hourly rows`);
 }

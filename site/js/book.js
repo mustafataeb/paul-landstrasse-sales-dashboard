@@ -33,12 +33,32 @@ export function toSheets(raw) {
   ];
 }
 
+// A small file for one new day. With `filled` it holds that day's results, otherwise blank cells to type into.
+export const toDayBook = (raw, day, rows, filled) => writeXlsx(toDaySheets(raw, day, rows, filled));
+export function toDaySheets(raw, day, { lines, hourly }, filled = false) {
+  const all = Object.fromEntries(toSheets({ ...raw, days: [day], lines: lines.map(l => [0, ...l.slice(1)]), hourly: hourly.map(h => [0, ...h.slice(1)]), events: [], productHours: [] }).map(s => [s.name, s]));
+  if (!filled) { for (const r of all['Daily sales'].rows) for (const i of [3, 4, 5, 6, 7, 8]) r[i] = null; for (const r of all.Hourly.rows) for (const i of [3, 4, 5, 6, 7]) r[i] = null; all.Days.rows[0][4] = all.Days.rows[0][5] = null; }
+  all.Settings.rows.length = 1;
+  return [{ name: 'Read me', plain: true, widths: [28, 92], rows: [
+    [filled ? `Sales of ${day.date}` : `Day file for ${day.date}`],
+    ...(raw.simulated ? [['Important', filled ? "Every number in this file is invented. These are not Paul's real figures." : 'This day is added to simulated data, so the dashboard keeps its simulated label.']] : []),
+    ['How to use it', 'Fill in the empty cells after closing time, save the file, and choose it on the “Import data” page. The day is added to the data already there.'],
+    ['Daily sales', 'Fill in “Baked” for fresh items and “Sold” for every item. Type 0 if nothing was sold. “Net sales” may stay empty: it is then sold pieces times the price, minus the discount.'],
+    ['Missed', 'Pieces that customers asked for after the item sold out, and the hour it ran out. Leave empty if nothing ran out or nobody counted.'],
+    ['Hourly', 'Fill in “Customers served” and “Staff”. Everything else may stay empty. Empty sales are divided over the hours by customers served.'],
+    ['Days', 'Check the plan, and add the weather. If the branch was closed, write Yes under “Closed” and leave the other sheets as they are.'],
+    ['Diary', 'Optional. Anything unusual, such as a fault or an offer. Type is Demand, Operations or Cost. Repeat the name of an event that is still going on.'],
+    ['Corrections', 'Import a day again to replace it.'],
+  ] }, all.Settings, all.Days, all['Daily sales'], all.Hourly, all.Diary];
+}
+
 const key = s => String(s ?? '').normalize('NFC').trim().toLowerCase().replace(/\s+/g, ' ');
 const slug = s => key(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'x';
 
-// Reads a workbook. Throws FileProblem with a plain message; its `list` names each wrong cell.
+// Reads a workbook. A file without the Counters and Products sheets is a day file: its days are added to `base`,
+// the data already in the dashboard. Throws FileProblem with a plain message; its `list` names each wrong cell.
 const unreadable = e => { throw e instanceof FileProblem ? e : new FileProblem('The Excel file could not be read. Open it in Excel, save it again as .xlsx, and retry.'); };
-export async function fromBook(bytes) {
+export async function fromBook(bytes, base = null) {
   const book = await readXlsx(bytes).catch(unreadable);
   const problems = []; let more = 0; const bad = (sheet, row, msg) => { problems.length < 12 ? problems.push(`${sheet}${row ? `, row ${row}` : ''}: ${msg}`) : more++; };
   const stop = () => { if (problems.length) { const e = new FileProblem('The file was not imported, because some cells need fixing first.'); e.list = more ? [...problems, `And ${more} more.`] : problems; throw e; } };
@@ -57,48 +77,77 @@ export async function fromBook(bytes) {
   const names = (s, t) => { const m = new Map(); s.rows.forEach(r => { const k = key(s.get(r, t)); if (!k) bad(s.name, r.n, `“${t}” is empty.`); else if (m.has(k)) bad(s.name, r.n, `“${s.get(r, t)}” appears twice.`); else m.set(k, m.size); }); return m; };
   const ref = (s, r, t, m) => { const k = m.get(key(s.get(r, t))); if (k === undefined) bad(s.name, r.n, `“${s.get(r, t) ?? ''}” is not on the ${t === 'Counter' ? 'Counters' : 'Products'} sheet.`); return k ?? 0; };
 
-  const sc = await sheet('Counters', col('Counter', 'Customers per person per hour')), sp = await sheet('Products', col('Product', 'Category', 'Price', 'Ingredient cost', 'Baked fresh')); stop();
-  const cN = names(sc, 'Counter'), pN = names(sp, 'Product'), CN = sc.rows.map(r => String(sc.get(r, 'Counter')).trim()), used = new Set();
+  const used = new Set(), hourOk = (s, r, v, t) => { if (v > 23) bad(s.name, r.n, `“${t}” must be between 0 and 23.`); return v; };
   const uniq = s => { let x = slug(s), i = 2; while (used.has(x)) x = `${slug(s)}-${i++}`; used.add(x); return x; };
+
+  async function sales({ counters, products, cN, pN, CN }, add = false) {
+    const sd = await sheet('Days', [...col('Date', '?Closed', '?Public holiday', '?School break', '?Max temperature', '?Rain mm'), ...CN.map(c => ({ t: 'Plan ' + c }))]); stop();
+    const days = sd.rows.map(r => { const date = day(sd, r, 'Date'); return { n: r.n, date, dow: date ? (new Date(date).getUTCDay() + 6) % 7 : 0, holiday: String(sd.get(r, 'Public holiday') ?? '').trim() || null, closed: flag(sd, r, 'Closed'), break: flag(sd, r, 'School break'), temp: num(sd, r, 'Max temperature', { min: -60, blank: null }), rain: num(sd, r, 'Rain mm', { blank: 0 }), plan: CN.map(c => num(sd, r, 'Plan ' + c, { blank: 0 })) }; }); stop();
+    days.sort((a, b) => a.date < b.date ? -1 : 1); days.forEach((d, i) => { if (i && Date.parse(d.date) - Date.parse(days[i - 1].date) !== 864e5) bad('Days', d.n, d.date === days[i - 1].date ? `${d.date} appears twice.` : `days are missing between ${days[i - 1].date} and ${d.date}.`); });
+    if (add ? days.length > 60 : days.length < 7 || days.length > 366) bad('Days', 0, `it has ${days.length} days. ${add ? 'A day file can hold up to 60.' : 'Use between 7 and 366.'}`); stop();
+    const dN = new Map(days.map((d, i) => [d.date, i])), dref = (s, r) => { const x = day(s, r, 'Date'); if (x === null) return 0; const k = dN.get(x); if (k === undefined) bad(s.name, r.n, `${x} is not on the Days sheet.`); else if (days[k].closed) bad(s.name, r.n, `${x} is marked as closed on the Days sheet.`); return k ?? 0; };
+    const sl = await sheet('Daily sales', col('Date', 'Counter', 'Product', 'Baked', 'Sold', '?Missed', '?Sold out from hour', 'Net sales', '?Discount', '?Ingredient cost per piece')), sh = await sheet('Hourly', col('Date', 'Counter', 'Hour', 'Customers arrived', 'Customers served', 'Net sales', 'Staff', '?Sales lost to queue')); stop();
+    const dup = (s, r, set, k) => { if (set.has(k)) bad(s.name, r.n, 'this row repeats an earlier one.'); set.add(k); };
+    if (add) for (const [s, cols] of [[sl, ['Baked', 'Sold', 'Net sales']], [sh, ['Customers arrived', 'Customers served', 'Net sales', 'Staff']]]) s.rows = s.rows.filter(r => { const k = dN.get(day(s, r, 'Date')); return !(k !== undefined && days[k].closed && cols.every(c => s.get(r, c) === null || s.get(r, c) === '')); });
+    const s1 = new Set(), lines = sl.rows.map(r => {
+      const d = dref(sl, r), c = ref(sl, r, 'Counter', cN), p = ref(sl, r, 'Product', pN), sold = num(sl, r, 'Sold', { int: true }), made = num(sl, r, 'Baked', { int: true, blank: add && products[p].fresh ? undefined : sold }), missed = num(sl, r, 'Missed', { int: true, blank: 0 });
+      if (products[p].fresh && made < sold) bad('Daily sales', r.n, `more was sold (${sold}) than baked (${made}).`); dup(sl, r, s1, d * 1e6 + c * 1e4 + p);
+      return [d, c, p, made, sold, missed, hourOk(sl, r, num(sl, r, 'Sold out from hour', { int: true, blank: 0 }), 'Sold out from hour'), num(sl, r, 'Net sales', { blank: Math.round((sold * products[p].price - num(sl, r, 'Discount', { blank: 0 })) * 100) / 100 }), num(sl, r, 'Discount', { blank: 0 }), num(sl, r, 'Ingredient cost per piece', { blank: products[p].cost })];
+    }).sort((a, b) => a[0] - b[0]);
+    const s2 = new Set(), hourly = sh.rows.map(r => {
+      const d = dref(sh, r), c = ref(sh, r, 'Counter', cN), h = hourOk(sh, r, num(sh, r, 'Hour', { int: true }), 'Hour'), served = num(sh, r, 'Customers served', { int: true }), arr = num(sh, r, 'Customers arrived', { int: true, blank: served });
+      if (served > arr) bad('Hourly', r.n, `more customers were served (${served}) than arrived (${arr}).`); dup(sh, r, s2, d * 1e6 + c * 1e4 + h);
+      return [d, c, h, arr, served, num(sh, r, 'Net sales', { blank: null }), num(sh, r, 'Staff'), num(sh, r, 'Sales lost to queue', { blank: 0 })];
+    }).sort((a, b) => a[0] - b[0]); stop();
+    // Hours without sales figures share the counter's sales of that day by customers served.
+    const perDay = new Map(); for (const h of hourly) { const k = h[0] * 100 + h[1]; perDay.set(k, [...(perDay.get(k) || []), h]); }
+    for (const [k, hs] of perDay) { const n = hs.reduce((x, h) => x + h[4], 0); if (hs.every(h => h[5] === null)) { const total = lines.reduce((x, l) => x + (l[0] * 100 + l[1] === k ? l[7] : 0), 0); for (const h of hs) h[5] = n ? Math.round(total * h[4] / n * 100) / 100 : 0; } else for (const h of hs) h[5] ??= 0; }
+    // Every open day with sales needs a plan, and the two sales sheets must tell the same story.
+    const a = new Map(), b = new Map(), addTo = (m, k, v) => m.set(k, (m.get(k) || 0) + v); for (const l of lines) addTo(a, l[0] * 100 + l[1], l[7]); for (const h of hourly) addTo(b, h[0] * 100 + h[1], h[5]);
+    for (const [k, v] of a) { const d = days[k / 100 | 0], c = k % 100, w = b.get(k); if (v > 0 && !d.plan[c]) bad('Days', d.n, `the plan for ${CN[c]} is empty, but there are sales on ${d.date}.`); if (w === undefined) bad('Hourly', 0, `there are no rows for ${CN[c]} on ${d.date}.`); else if (Math.abs(v - w) > Math.max(1, v * .01)) bad('Hourly', 0, `sales of ${CN[c]} on ${d.date} are €${w.toFixed(2)}, but Daily sales adds up to €${v.toFixed(2)}.`); }
+    if (add) days.forEach((d, i) => { if (!d.closed && !lines.some(l => l[0] === i)) bad('Daily sales', 0, `there are no rows for ${d.date}.`); });
+    for (const k of b.keys()) if (!a.has(k)) bad('Daily sales', 0, `there are no rows for ${CN[k % 100]} on ${days[k / 100 | 0].date}.`);
+    return { days: days.map(({ n, ...d }) => d), lines, hourly };
+  }
+  async function diary({ counters, cN }, first, last) {
+    const se = await sheet('Diary', col('Event', 'Type', 'From', 'To', '?Counters', '?Note'), true), events = [];
+    for (const r of se?.rows || []) {
+      const name = String(se.get(r, 'Event') ?? '').trim(), kind = key(se.get(r, 'Type')), from = day(se, r, 'From'), to = day(se, r, 'To'), list = String(se.get(r, 'Counters') ?? '').split(';').map(x => x.trim()).filter(Boolean);
+      if (!name) bad('Diary', r.n, '“Event” is empty.'); if (!KIND[kind]) bad('Diary', r.n, '“Type” must be Demand, Operations or Cost.'); if (from && to && from > to) bad('Diary', r.n, '“From” is later than “To”.');
+      const cs = list.map(x => { const k = cN.get(key(x)); if (k === undefined) bad('Diary', r.n, `“${x}” is not on the Counters sheet.`); return k; });
+      if (from && to && to >= first && from <= last) events.push({ id: uniq(name || 'event'), kind, from: from < first ? first : from, to: to > last ? last : to, counters: cs.length ? cs.map(k => counters[k]?.id) : null, name, note: String(se.get(r, 'Note') ?? '').trim() });
+    }
+    return events;
+  }
+
+  async function addDays() {
+    const lists = { counters: base.counters, products: base.products, CN: base.counters.map(c => c.name), cN: new Map(base.counters.map((c, i) => [key(c.name), i])), pN: new Map(base.products.map((p, i) => [key(p.name), i])) };
+    for (const x of base.events) used.add(x.id);
+    const { days, lines, hourly } = await sales(lists, true), n0 = Math.round((Date.parse(days[0].date) - Date.parse(base.start)) / 864e5), next = iso(base.start, base.days.length);
+    if (n0 > base.days.length) bad('Days', 0, `the next day needed is ${next}, but this file starts on ${days[0].date}.`);
+    if (n0 < 0) bad('Days', 0, `${days[0].date} is before the first day in the dashboard, ${base.start}.`);
+    const events = await diary(lists, days[0].date, days.at(-1).date), ss = await sheet('Settings', col('Setting', 'Value'), true), kind = ss?.rows.find(r => key(ss.get(r, 'Setting')) === 'data is simulated or real'); stop();
+    const has = d => d >= n0 && d < n0 + days.length, shift = r => [r[0] + n0, ...r.slice(1)], join = (old, add) => [...old.filter(r => !has(r[0])), ...add.map(shift)].sort((a, b) => a[0] - b[0]);
+    const all = base.days.slice(); days.forEach((d, i) => { all[n0 + i] = d; });
+    const cut = Math.max(0, all.length - 366), start = iso(base.start, cut), drop = rows => rows.filter(r => r[0] >= cut).map(r => [r[0] - cut, ...r.slice(1)]), ev = base.events.map(e => ({ ...e }));
+    for (const e of events) { const old = ev.find(o => key(o.name) === key(e.name) && o.kind === e.kind && Date.parse(e.from) <= Date.parse(o.to) + 864e5 && e.to >= o.from); if (old) { if (e.to > old.to) old.to = e.to; if (e.from < old.from) old.from = e.from; } else ev.push(e); }
+    const raw = { ...base, simulated: base.simulated || !!(kind && key(ss.get(kind, 'Value')) === 'simulated'), start, days: all.slice(cut), lines: drop(join(base.lines, lines)), hourly: drop(join(base.hourly, hourly)), events: ev.filter(e => e.to >= start).map(e => ({ ...e, from: e.from < start ? start : e.from })) };
+    return Object.defineProperty(raw, 'added', { value: { dates: days.map(d => d.date), replaced: days.filter((_, i) => n0 + i < base.days.length).length } });
+  }
+
+  if (base && !find('Counters') && !find('Products') && find('Days')) return addDays();
+  const sc = await sheet('Counters', col('Counter', 'Customers per person per hour')), sp = await sheet('Products', col('Product', 'Category', 'Price', 'Ingredient cost', 'Baked fresh')); stop();
+  const cN = names(sc, 'Counter'), pN = names(sp, 'Product'), CN = sc.rows.map(r => String(sc.get(r, 'Counter')).trim());
   const counters = sc.rows.map((r, i) => ({ id: uniq(CN[i]), name: CN[i], cap: num(sc, r, 'Customers per person per hour', { min: .1 }) }));
   const products = sp.rows.map(r => ({ id: uniq(sp.get(r, 'Product')), name: String(sp.get(r, 'Product')).trim(), cat: String(sp.get(r, 'Category') ?? 'Other').trim(), price: num(sp, r, 'Price', { min: .001 }), cost: num(sp, r, 'Ingredient cost'), fresh: flag(sp, r, 'Baked fresh') ? 1 : 0 }));
   if (counters.length > 12) bad('Counters', 0, 'the dashboard can show up to 12 counters.');
 
-  const sd = await sheet('Days', [...col('Date', '?Closed', '?Public holiday', '?School break', '?Max temperature', '?Rain mm'), ...CN.map(c => ({ t: 'Plan ' + c }))]); stop();
-  const days = sd.rows.map(r => { const date = day(sd, r, 'Date'); return { n: r.n, date, dow: date ? (new Date(date).getUTCDay() + 6) % 7 : 0, holiday: String(sd.get(r, 'Public holiday') ?? '').trim() || null, closed: flag(sd, r, 'Closed'), break: flag(sd, r, 'School break'), temp: num(sd, r, 'Max temperature', { min: -60, blank: null }), rain: num(sd, r, 'Rain mm', { blank: 0 }), plan: CN.map(c => num(sd, r, 'Plan ' + c, { blank: 0 })) }; }); stop();
-  days.sort((a, b) => a.date < b.date ? -1 : 1); days.forEach((d, i) => { if (i && Date.parse(d.date) - Date.parse(days[i - 1].date) !== 864e5) bad('Days', d.n, d.date === days[i - 1].date ? `${d.date} appears twice.` : `days are missing between ${days[i - 1].date} and ${d.date}.`); });
-  if (days.length < 7 || days.length > 366) bad('Days', 0, `it has ${days.length} days. Use between 7 and 366.`); stop();
-  const dN = new Map(days.map((d, i) => [d.date, i])), dref = (s, r) => { const x = day(s, r, 'Date'); if (x === null) return 0; const k = dN.get(x); if (k === undefined) bad(s.name, r.n, `${x} is not on the Days sheet.`); else if (days[k].closed) bad(s.name, r.n, `${x} is marked as closed on the Days sheet.`); return k ?? 0; };
-
-  const sl = await sheet('Daily sales', col('Date', 'Counter', 'Product', 'Baked', 'Sold', '?Missed', '?Sold out from hour', 'Net sales', '?Discount', '?Ingredient cost per piece')), sh = await sheet('Hourly', col('Date', 'Counter', 'Hour', 'Customers arrived', 'Customers served', 'Net sales', 'Staff', '?Sales lost to queue')); stop();
-  const hourOk = (s, r, v, t) => { if (v > 23) bad(s.name, r.n, `“${t}” must be between 0 and 23.`); return v; }, dup = (s, r, set, k) => { if (set.has(k)) bad(s.name, r.n, 'this row repeats an earlier one.'); set.add(k); };
-  const s1 = new Set(), lines = sl.rows.map(r => {
-    const d = dref(sl, r), c = ref(sl, r, 'Counter', cN), p = ref(sl, r, 'Product', pN), sold = num(sl, r, 'Sold', { int: true }), made = num(sl, r, 'Baked', { int: true, blank: sold }), missed = num(sl, r, 'Missed', { int: true, blank: 0 });
-    if (products[p].fresh && made < sold) bad('Daily sales', r.n, `more was sold (${sold}) than baked (${made}).`); dup(sl, r, s1, d * 1e6 + c * 1e4 + p);
-    return [d, c, p, made, sold, missed, hourOk(sl, r, num(sl, r, 'Sold out from hour', { int: true, blank: 0 }), 'Sold out from hour'), num(sl, r, 'Net sales'), num(sl, r, 'Discount', { blank: 0 }), num(sl, r, 'Ingredient cost per piece', { blank: products[p].cost })];
-  }).sort((a, b) => a[0] - b[0]);
-  const s2 = new Set(), hourly = sh.rows.map(r => {
-    const d = dref(sh, r), c = ref(sh, r, 'Counter', cN), h = hourOk(sh, r, num(sh, r, 'Hour', { int: true }), 'Hour'), served = num(sh, r, 'Customers served', { int: true }), arr = num(sh, r, 'Customers arrived', { int: true, blank: served });
-    if (served > arr) bad('Hourly', r.n, `more customers were served (${served}) than arrived (${arr}).`); dup(sh, r, s2, d * 1e6 + c * 1e4 + h);
-    return [d, c, h, arr, served, num(sh, r, 'Net sales'), num(sh, r, 'Staff'), num(sh, r, 'Sales lost to queue', { blank: 0 })];
-  }).sort((a, b) => a[0] - b[0]); stop();
-
-  // Every open day with sales needs a plan, and the two sales sheets must tell the same story.
-  const a = new Map(), b = new Map(), addTo = (m, k, v) => m.set(k, (m.get(k) || 0) + v); for (const l of lines) addTo(a, l[0] * 100 + l[1], l[7]); for (const h of hourly) addTo(b, h[0] * 100 + h[1], h[5]);
-  for (const [k, v] of a) { const d = days[k / 100 | 0], c = k % 100, w = b.get(k); if (v > 0 && !d.plan[c]) bad('Days', d.n, `the plan for ${CN[c]} is empty, but there are sales on ${d.date}.`); if (w === undefined) bad('Hourly', 0, `there are no rows for ${CN[c]} on ${d.date}.`); else if (Math.abs(v - w) > Math.max(1, v * .01)) bad('Hourly', 0, `sales of ${CN[c]} on ${d.date} are €${w.toFixed(2)}, but Daily sales adds up to €${v.toFixed(2)}.`); }
-  for (const k of b.keys()) if (!a.has(k)) bad('Daily sales', 0, `there are no rows for ${CN[k % 100]} on ${days[k / 100 | 0].date}.`);
-
-  const se = await sheet('Diary', col('Event', 'Type', 'From', 'To', '?Counters', '?Note'), true), first = days[0].date, last = days.at(-1).date, events = [];
-  for (const r of se?.rows || []) {
-    const name = String(se.get(r, 'Event') ?? '').trim(), kind = key(se.get(r, 'Type')), from = day(se, r, 'From'), to = day(se, r, 'To'), list = String(se.get(r, 'Counters') ?? '').split(';').map(x => x.trim()).filter(Boolean);
-    if (!name) bad('Diary', r.n, '“Event” is empty.'); if (!KIND[kind]) bad('Diary', r.n, '“Type” must be Demand, Operations or Cost.'); if (from && to && from > to) bad('Diary', r.n, '“From” is later than “To”.');
-    const cs = list.map(x => { const k = cN.get(key(x)); if (k === undefined) bad('Diary', r.n, `“${x}” is not on the Counters sheet.`); return k; });
-    if (from && to && to >= first && from <= last) events.push({ id: uniq(name || 'event'), kind, from: from < first ? first : from, to: to > last ? last : to, counters: cs.length ? cs.map(k => counters[k]?.id) : null, name, note: String(se.get(r, 'Note') ?? '').trim() });
-  }
+  const { days, lines, hourly } = await sales({ counters, products, cN, pN, CN });
+  const events = await diary({ counters, cN }, days[0].date, days.at(-1).date);
   const sph = await sheet('Hours by product', col('Month', 'Counter', 'Product', 'Hour', 'Pieces sold'), true);
   const productHours = (sph?.rows || []).map(r => { const m = num(sph, r, 'Month', { int: true }); if (m < 1 || m > 12) bad(sph.name, r.n, '“Month” must be between 1 and 12.'); return [m - 1, ref(sph, r, 'Counter', cN), ref(sph, r, 'Product', pN), hourOk(sph, r, num(sph, r, 'Hour', { int: true }), 'Hour'), num(sph, r, 'Pieces sold', { int: true })]; });
   const ss = await sheet('Settings', col('Setting', 'Value'), true), set = new Map((ss?.rows || []).map(r => [key(ss.get(r, 'Setting')), r]));
   const setting = (t, def) => { const r = set.get(key(t)); return r ? num(ss, r, 'Value', { blank: def }) : def; }, kindRow = set.get(key('Data is Simulated or Real'));
   const branch = { labourRate: setting('Counter staff cost per hour', 0), fixedPerMonth: setting('Fixed costs per month', 0) }; stop();
-  return { simulated: !(kindRow && key(ss.get(kindRow, 'Value')) === 'real'), branch, start: first, counters, products, events, days: days.map(({ n, ...d }) => d), lines, hourly, productHours };
+  return { simulated: !(kindRow && key(ss.get(kindRow, 'Value')) === 'real'), branch, start: days[0].date, counters, products, events, days, lines, hourly, productHours };
 }

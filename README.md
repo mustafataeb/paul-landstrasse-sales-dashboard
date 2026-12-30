@@ -14,6 +14,7 @@ A sales and operations dashboard for a Paul Bakery branch in Landstraße, the 3r
 
 | Page | Question it answers |
 |---|---|
+| Today | How did the day go, why, and what does the team prepare next? Views for director, manager and staff. |
 | Overview | Is the branch healthy, and what should happen next? |
 | Why | What moved sales away from the plan? Which days, events and offers? |
 | Products | What sells much or little, what earns, and why? |
@@ -29,6 +30,8 @@ There is no sign-in. Anyone who can open the page sees every page.
 ## Import data from Excel
 
 The file [`data/bakery-landstrasse-simulated-year.xlsx`](data/bakery-landstrasse-simulated-year.xlsx) holds the whole simulated year. Open the **Import data** page and choose it, or any file with the same sheets and columns. Every page is then calculated from that file. Wrong cells are listed by sheet and row, and nothing changes until the file is correct.
+
+For daily use, press **Download the day file** on the same page, fill it in after closing, and import it. The new day is added to the data, and the Today page opens on it. [`data/simulated-day-file.xlsx`](data/simulated-day-file.xlsx) is a filled example for 1 December 2026. The dashboard keeps the latest 366 days.
 
 The file is read inside the browser and kept there. It isn't uploaded, so each person imports it on their own device. The simulated-data label stays on unless the Settings sheet says `Real`.
 
