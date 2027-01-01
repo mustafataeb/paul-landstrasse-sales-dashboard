@@ -1,6 +1,6 @@
 import test from 'node:test'; import assert from 'node:assert/strict'; import { readFileSync } from 'node:fs';
-import { createModel, eur, eurK, pct, sign, plural } from '../site/js/model.js';
-const raw = JSON.parse(readFileSync(new URL('../site/data.json', import.meta.url))), M = createModel(raw), Y = { from: 0, to: 364, counter: null };
+import { createModel, upTo, eur, eurK, pct, sign, plural } from '../site/js/model.js';
+const raw = upTo(JSON.parse(readFileSync(new URL('../site/data.json', import.meta.url))), '2026-11-30'), M = createModel(raw), Y = { from: 0, to: 364, counter: null };
 const near = (a, b, e = .5) => assert.ok(Math.abs(a - b) <= e, `${a} vs ${b}`), add = (l, k) => l.reduce((a, x) => a + x[k], 0);
 const periods = [Y, { from: 337, to: 364, counter: null }, { from: 200, to: 230, counter: 1 }, { from: 40, to: 40, counter: 3 }, { from: 100, to: 190, counter: 2 }];
 

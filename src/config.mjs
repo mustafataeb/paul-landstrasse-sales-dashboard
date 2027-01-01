@@ -3,7 +3,8 @@
 
 export const SEED = 1030;
 export const START = '2025-12-01';
-export const DAYS = 365;
+export const DAYS = 761;              // through 31 December 2027; the dashboard shows each day only once it has passed
+export const FILES_TO = '2026-12-31'; // the CSV and Excel files stop here
 
 export const BRANCH = {
   name: 'Paul Bakery', place: 'Landstraße', city: 'Vienna',
@@ -12,18 +13,30 @@ export const BRANCH = {
 };
 
 export const HOURS = [6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19];
-export const CLOSED = ['2025-12-25', '2026-01-01'];
+export const CLOSED = ['2025-12-25', '2026-01-01', '2026-12-25', '2027-01-01', '2027-12-25'];
 export const HOLIDAYS = {
   '2025-12-08': 'Immaculate Conception', '2025-12-26': "St Stephen's Day",
   '2026-01-06': 'Epiphany', '2026-04-06': 'Easter Monday', '2026-05-01': 'National Holiday',
   '2026-05-14': 'Ascension Day', '2026-05-25': 'Whit Monday', '2026-06-04': 'Corpus Christi',
   '2026-08-15': 'Assumption Day', '2026-10-26': 'Austrian National Day', '2026-11-01': "All Saints' Day",
+  '2026-12-08': 'Immaculate Conception', '2026-12-26': "St Stephen's Day",
+  '2027-01-06': 'Epiphany', '2027-03-29': 'Easter Monday', '2027-05-01': 'National Holiday',
+  '2027-05-06': 'Ascension Day', '2027-05-17': 'Whit Monday', '2027-05-27': 'Corpus Christi',
+  '2027-08-15': 'Assumption Day', '2027-10-26': 'Austrian National Day', '2027-11-01': "All Saints' Day",
+  '2027-12-08': 'Immaculate Conception', '2027-12-26': "St Stephen's Day",
 };
 // School breaks thin out commuters and lift weekday café visits slightly.
 export const SCHOOL_BREAKS = [
   ['2025-12-24', '2026-01-06'], ['2026-02-02', '2026-02-08'], ['2026-03-28', '2026-04-06'],
   ['2026-07-04', '2026-09-06'], ['2026-10-26', '2026-10-31'],
+  ['2026-12-24', '2027-01-06'], ['2027-02-01', '2027-02-07'], ['2027-03-20', '2027-03-29'],
+  ['2027-07-03', '2027-09-05'], ['2027-10-26', '2027-10-31'], ['2027-12-24', '2027-12-31'],
 ];
+
+// From this date the branch plans for more, and demand at each counter drifts away from that plan.
+export const GROWTH = { from: '2027-01-01', plan: .02, demand: { street: .03, bread: .01, patisserie: -.03, cafe: .04 } };
+// Days when the weather is set by hand: [from, to, lowest top temperature, random extra, rain].
+export const WEATHER = [['2026-01-20', '2026-01-22', -4, 0, 9], ['2026-08-08', '2026-08-16', 33, 2, 0], ['2027-07-17', '2027-07-22', 32, 2, 0]];
 
 // dow: Monday..Sunday multiplier on weekday traffic. cap: customers one person serves per hour.
 export const COUNTERS = [
@@ -95,7 +108,14 @@ export const EVENTS = [
   { id: 'lunch', kind: 'demand', from: '2026-04-13', to: '2026-05-10', counters: ['bread'], name: 'Lunch menu offer', note: '10% off sandwiches and quiche.', traffic: .17, discount: { cat: 'Savoury', rate: .1 } },
   { id: 'espresso', kind: 'operations', from: '2026-06-09', to: '2026-06-12', counters: ['station'], name: 'Espresso machine down', note: 'The station bar served at about half speed.', capacity: .5 },
   { id: 'works', kind: 'demand', from: '2026-07-06', to: '2026-08-02', counters: ['station'], name: 'Station passage works', note: 'The passage was partly closed and commuters were rerouted.', traffic: -.32 },
-  { id: 'butter', kind: 'cost', from: '2026-09-01', to: '2026-11-30', counters: null, name: 'Butter price rise', note: 'Supplier raised butter, adding 14% to viennoiserie and 8% to pâtisserie ingredients.', cost: { Viennoiserie: .14, 'Pâtisserie': .08 } },
+  { id: 'butter', kind: 'cost', from: '2026-09-01', to: '2027-02-28', counters: null, name: 'Butter price rise', note: 'Supplier raised butter, adding 14% to viennoiserie and 8% to pâtisserie ingredients.', cost: { Viennoiserie: .14, 'Pâtisserie': .08 } },
   { id: 'cake', kind: 'demand', from: '2026-10-05', to: '2026-10-25', counters: ['patisserie'], name: 'Pâtisserie discount', note: '20% off all cakes at the pâtisserie counter.', traffic: .07, discount: { cat: 'Pâtisserie', rate: .2 } },
-  { id: 'kiosk', kind: 'demand', from: '2026-11-02', to: '2026-11-30', counters: ['station'], name: 'New coffee kiosk nearby', note: 'A competitor opened at the station entrance.', traffic: -.12 },
+  { id: 'kiosk', kind: 'demand', from: '2026-11-02', to: '2027-03-14', counters: ['station'], name: 'New coffee kiosk nearby', note: 'A competitor opened at the station entrance.', traffic: -.12 },
+  { id: 'breakfast', kind: 'demand', from: '2027-01-11', to: '2027-01-31', counters: ['station'], name: 'Coffee offer at the station', note: '15% off hot and cold drinks to win back commuters from the kiosk.', traffic: .1, discount: { cat: 'Drinks', rate: .15 } },
+  { id: 'mixer', kind: 'operations', from: '2027-02-16', to: '2027-02-17', counters: ['bread'], name: 'Dough mixer fault', note: 'Less bread was baked for two days.', bake: .6 },
+  { id: 'street-party', kind: 'demand', from: '2027-05-08', to: '2027-05-09', counters: ['street', 'cafe'], name: 'Street festival', note: 'The street was closed to cars and full of visitors.', traffic: .22 },
+  { id: 'tram', kind: 'demand', from: '2027-07-05', to: '2027-08-01', counters: ['street', 'bread'], name: 'Tram track works', note: 'The stop outside was moved for four weeks.', traffic: -.16 },
+  { id: 'training', kind: 'operations', from: '2027-09-06', to: '2027-09-17', counters: ['cafe'], name: 'New team members in training', note: 'The café served more slowly for two weeks.', capacity: .78 },
+  { id: 'tarts', kind: 'demand', from: '2027-10-04', to: '2027-10-24', counters: ['patisserie'], name: 'Autumn tart weeks', note: 'New seasonal window, without a discount.', traffic: .14 },
+  { id: 'terminal', kind: 'operations', from: '2027-11-12', to: '2027-11-12', counters: null, name: 'Card terminals down', note: 'Only cash was accepted for most of the day.', capacity: .6 },
 ];

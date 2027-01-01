@@ -2,6 +2,7 @@
 import { writeXlsx, readXlsx, fromSerial, FileProblem } from './xlsx.js';
 export { FileProblem };
 const iso = (start, d) => new Date(Date.parse(start) + d * 864e5).toISOString().slice(0, 10), yes = v => v ? 'Yes' : 'No';
+export const MAX_DAYS = 800; // a little over two years, so a whole year can always be compared with the one before
 const KIND = { demand: 'Demand', operations: 'Operations', cost: 'Cost' };
 
 export const toBook = raw => writeXlsx(toSheets(raw));
@@ -9,14 +10,14 @@ export function toSheets(raw) {
   const C = raw.counters.map(c => c.name), P = raw.products.map(p => p.name), D = d => raw.days[d].date, months = [...new Set(raw.days.map(d => +d.date.slice(5, 7)))];
   return [
     { name: 'Read me', plain: true, widths: [28, 92], rows: [
-      [raw.simulated ? 'Bakery sales, one year of simulated data' : 'Bakery sales data'],
+      [raw.simulated ? 'Bakery sales, simulated data' : 'Bakery sales data'],
       raw.simulated ? ['Important', "Every number in this file is invented. These are not Paul's real figures."] : ['Contents', 'Data exported from the bakery sales dashboard.'],
       ['How to import', 'Open the dashboard, choose “Import data”, and select this file. The whole dashboard is calculated again from it.'],
       ['How to use other data', 'Keep the sheet names and the column titles in the first row. Replace the rows below them. Then save as .xlsx and import the file.'],
       ['Settings', 'Staff cost, monthly fixed costs, and whether the data is Simulated or Real. The dashboard shows a warning label unless this says Real.'],
       ['Counters', 'One row per counter, with the customers one person can serve in an hour.'],
       ['Products', 'Price and ingredient cost per piece, without VAT. “Baked fresh” is Yes for items that are thrown away when unsold.'],
-      ['Days', 'One row for every calendar day, with no gaps, and the sales plan for each counter. Between 7 and 366 days.'],
+      ['Days', `One row for every calendar day, with no gaps, and the sales plan for each counter. Between 7 and ${MAX_DAYS} days. With two years, each day can be compared with the year before.`],
       ['Daily sales', 'One row per day, counter and product. “Missed” is the number of pieces customers wanted after the item sold out. Leave it empty if you do not know.'],
       ['Hourly', 'One row per day, counter and hour. “Hour” is the starting hour, so 8 means 8:00 to 9:00.'],
       ['Diary', 'Optional. Events that explain results. Type is Demand, Operations or Cost. Separate several counters with a semicolon, or leave empty for the whole branch.'],
@@ -36,11 +37,12 @@ export function toSheets(raw) {
 // A small file for one new day. With `filled` it holds that day's results, otherwise blank cells to type into.
 export const toDayBook = (raw, day, rows, filled) => writeXlsx(toDaySheets(raw, day, rows, filled));
 export function toDaySheets(raw, day, { lines, hourly }, filled = false) {
-  const all = Object.fromEntries(toSheets({ ...raw, days: [day], lines: lines.map(l => [0, ...l.slice(1)]), hourly: hourly.map(h => [0, ...h.slice(1)]), events: [], productHours: [] }).map(s => [s.name, s]));
+  const days = [day].flat(), row = r => [days.length > 1 ? r[0] : 0, ...r.slice(1)]; day = days.at(-1);
+  const all = Object.fromEntries(toSheets({ ...raw, days, lines: lines.map(row), hourly: hourly.map(row), events: [], productHours: [] }).map(s => [s.name, s]));
   if (!filled) { for (const r of all['Daily sales'].rows) for (const i of [3, 4, 5, 6, 7, 8]) r[i] = null; for (const r of all.Hourly.rows) for (const i of [3, 4, 5, 6, 7]) r[i] = null; all.Days.rows[0][4] = all.Days.rows[0][5] = null; }
   all.Settings.rows.length = 1;
   return [{ name: 'Read me', plain: true, widths: [28, 92], rows: [
-    [filled ? `Sales of ${day.date}` : `Day file for ${day.date}`],
+    [filled ? `Sales of ${days.map(d => d.date).join(' and ')}` : `Day file for ${day.date}`],
     ...(raw.simulated ? [['Important', filled ? "Every number in this file is invented. These are not Paul's real figures." : 'This day is added to simulated data, so the dashboard keeps its simulated label.']] : []),
     ['How to use it', 'Fill in the empty cells after closing time, save the file, and choose it on the “Import data” page. The day is added to the data already there.'],
     ['Daily sales', 'Fill in “Baked” for fresh items and “Sold” for every item. Type 0 if nothing was sold. “Net sales” may stay empty: it is then sold pieces times the price, minus the discount.'],
@@ -84,7 +86,7 @@ export async function fromBook(bytes, base = null) {
     const sd = await sheet('Days', [...col('Date', '?Closed', '?Public holiday', '?School break', '?Max temperature', '?Rain mm'), ...CN.map(c => ({ t: 'Plan ' + c }))]); stop();
     const days = sd.rows.map(r => { const date = day(sd, r, 'Date'); return { n: r.n, date, dow: date ? (new Date(date).getUTCDay() + 6) % 7 : 0, holiday: String(sd.get(r, 'Public holiday') ?? '').trim() || null, closed: flag(sd, r, 'Closed'), break: flag(sd, r, 'School break'), temp: num(sd, r, 'Max temperature', { min: -60, blank: null }), rain: num(sd, r, 'Rain mm', { blank: 0 }), plan: CN.map(c => num(sd, r, 'Plan ' + c, { blank: 0 })) }; }); stop();
     days.sort((a, b) => a.date < b.date ? -1 : 1); days.forEach((d, i) => { if (i && Date.parse(d.date) - Date.parse(days[i - 1].date) !== 864e5) bad('Days', d.n, d.date === days[i - 1].date ? `${d.date} appears twice.` : `days are missing between ${days[i - 1].date} and ${d.date}.`); });
-    if (add ? days.length > 60 : days.length < 7 || days.length > 366) bad('Days', 0, `it has ${days.length} days. ${add ? 'A day file can hold up to 60.' : 'Use between 7 and 366.'}`); stop();
+    if (add ? days.length > 60 : days.length < 7 || days.length > MAX_DAYS) bad('Days', 0, `it has ${days.length} days. ${add ? 'A day file can hold up to 60.' : `Use between 7 and ${MAX_DAYS}.`}`); stop();
     const dN = new Map(days.map((d, i) => [d.date, i])), dref = (s, r) => { const x = day(s, r, 'Date'); if (x === null) return 0; const k = dN.get(x); if (k === undefined) bad(s.name, r.n, `${x} is not on the Days sheet.`); else if (days[k].closed) bad(s.name, r.n, `${x} is marked as closed on the Days sheet.`); return k ?? 0; };
     const sl = await sheet('Daily sales', col('Date', 'Counter', 'Product', 'Baked', 'Sold', '?Missed', '?Sold out from hour', 'Net sales', '?Discount', '?Ingredient cost per piece')), sh = await sheet('Hourly', col('Date', 'Counter', 'Hour', 'Customers arrived', 'Customers served', 'Net sales', 'Staff', '?Sales lost to queue')); stop();
     const dup = (s, r, set, k) => { if (set.has(k)) bad(s.name, r.n, 'this row repeats an earlier one.'); set.add(k); };
@@ -129,7 +131,7 @@ export async function fromBook(bytes, base = null) {
     const events = await diary(lists, days[0].date, days.at(-1).date), ss = await sheet('Settings', col('Setting', 'Value'), true), kind = ss?.rows.find(r => key(ss.get(r, 'Setting')) === 'data is simulated or real'); stop();
     const has = d => d >= n0 && d < n0 + days.length, shift = r => [r[0] + n0, ...r.slice(1)], join = (old, add) => [...old.filter(r => !has(r[0])), ...add.map(shift)].sort((a, b) => a[0] - b[0]);
     const all = base.days.slice(); days.forEach((d, i) => { all[n0 + i] = d; });
-    const cut = Math.max(0, all.length - 366), start = iso(base.start, cut), drop = rows => rows.filter(r => r[0] >= cut).map(r => [r[0] - cut, ...r.slice(1)]), ev = base.events.map(e => ({ ...e }));
+    const cut = Math.max(0, all.length - MAX_DAYS), start = iso(base.start, cut), drop = rows => rows.filter(r => r[0] >= cut).map(r => [r[0] - cut, ...r.slice(1)]), ev = base.events.map(e => ({ ...e }));
     for (const e of events) { const old = ev.find(o => key(o.name) === key(e.name) && o.kind === e.kind && Date.parse(e.from) <= Date.parse(o.to) + 864e5 && e.to >= o.from); if (old) { if (e.to > old.to) old.to = e.to; if (e.from < old.from) old.from = e.from; } else ev.push(e); }
     const raw = { ...base, simulated: base.simulated || !!(kind && key(ss.get(kind, 'Value')) === 'simulated'), start, days: all.slice(cut), lines: drop(join(base.lines, lines)), hourly: drop(join(base.hourly, hourly)), events: ev.filter(e => e.to >= start).map(e => ({ ...e, from: e.from < start ? start : e.from })) };
     return Object.defineProperty(raw, 'added', { value: { dates: days.map(d => d.date), replaced: days.filter((_, i) => n0 + i < base.days.length).length } });

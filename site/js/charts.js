@@ -57,9 +57,9 @@ export function heatmap(w, grid, rowNames, colNames, { fmt, label = '', color = 
   return svg(w, top + H * grid.length, label, colNames.map((c, j) => j % step ? '' : `<text x="${f1(lw + (j + .5) * cw)}" y="14" text-anchor="middle">${c}</text>`).join('') + grid.map((r, i) => `<text class="lab" x="0" y="${top + i * H + 19}">${rowNames[i]}</text>` + r.map((v, j) => `<rect class="cellr" x="${f1(lw + j * cw + 1)}" y="${top + i * H + 1}" width="${f1(cw - 2)}" height="${H - 2}" rx="2" fill="${v ? `rgba(${color},${(.07 + .93 * v / max).toFixed(3)})` : 'var(--mid)'}" ${tip(tipFor ? tipFor(i, j, v) : fmt(v))}/>`).join('')).join(''));
 }
 
-// A year as twelve strips of days, coloured by distance from plan.
+// One strip of days per month, coloured by distance from plan.
 export function year(w, months, cells, { label = '' } = {}) {
-  const lw = 40, cw = (w - lw) / 31, H = Math.max(15, Math.min(25, cw)), top = 20;
+  const lw = Math.max(40, ...months.map(m => measure(m) + 10)), cw = (w - lw) / 31, H = Math.max(15, Math.min(25, cw)), top = 20;
   let out = ''; for (const d of [1, 5, 10, 15, 20, 25, 30]) out += `<text x="${f1(lw + (d - .5) * cw)}" y="13" text-anchor="middle">${d}</text>`;
   months.forEach((m, i) => { out += `<text class="lab" x="0" y="${f1(top + i * H + H / 2 + 4)}">${m}</text>`; });
   for (const c of cells) out += `<rect class="cellr" x="${f1(lw + (c.day - 1) * cw + 1)}" y="${f1(top + c.row * H + 1)}" width="${f1(cw - 2)}" height="${f1(H - 2)}" rx="2" fill="${c.fill}" opacity="${c.dim ? .22 : 1}" data-day="${c.d}" ${tip(c.tip)}/>${c.mark && !c.dim ? `<circle cx="${f1(lw + (c.day - .5) * cw)}" cy="${f1(top + c.row * H + H / 2)}" r="2.2" fill="var(--ink)" stroke="var(--bg)" stroke-width="1" pointer-events="none"/>` : ''}`;

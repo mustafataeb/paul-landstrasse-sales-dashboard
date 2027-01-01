@@ -1,7 +1,8 @@
-// Simulates one year, hour by hour, and writes data/*.csv and site/data.json.
+// Simulates the branch hour by hour and writes data/*.csv and site/data.json.
 import { writeFileSync, mkdirSync } from 'node:fs';
 import * as C from './config.mjs';
 import { toBook, toDayBook } from '../site/js/book.js';
+import { upTo } from '../site/js/model.js';
 
 export function simulate(seed = C.SEED, dayCount = C.DAYS) {
   let s = seed >>> 0;
@@ -64,8 +65,8 @@ export function simulate(seed = C.SEED, dayCount = C.DAYS) {
     const brk = C.SCHOOL_BREAKS.some(([a, b]) => inRange(date, a, b));
     ar = .72 * ar + 2.6 * gauss();
     let temp = normalTemp(d) + 4 + ar, rain = rnd() < .3 ? Math.round((1 + 9 * rnd() * rnd() * 1.6) * 10) / 10 : 0;
-    if (inRange(date, '2026-01-20', '2026-01-22')) { temp = -4; rain = 9; }
-    if (inRange(date, '2026-08-08', '2026-08-16')) { temp = 33 + 2 * rnd(); rain = 0; }
+    for (const [a, b, low, extra, mm] of C.WEATHER) if (inRange(date, a, b)) { temp = low + (extra && extra * rnd()); rain = mm; }
+    const grown = date >= C.GROWTH.from, md = date.slice(5);
     temp = Math.round(Math.min(36, temp) * 10) / 10;
     const active = C.EVENTS.filter(e => inRange(date, e.from, e.to));
     const dayNoise = 1 + .035 * gauss(), plan = C.COUNTERS.map(() => 0);
@@ -74,13 +75,13 @@ export function simulate(seed = C.SEED, dayCount = C.DAYS) {
 
     C.COUNTERS.forEach((c, ci) => {
       const ev = active.filter(e => !e.counters || e.counters.includes(c.id));
-      const xmas = month === 11 ? (inRange(date, '2025-12-24', '2025-12-31') ? .82 : 1.13) : 1;
+      const xmas = month === 11 ? (md >= '12-24' ? .82 : 1.13) : 1;
       const season = 1 + c.season[0] * Math.cos(2 * Math.PI * (month - 11.5) / 12);
       const school = brk ? (c.id === 'station' ? .84 : c.id === 'cafe' ? 1.04 : .95) : 1;
-      const expected = c.base * c.dow[dow] * xmas * season * school;
+      const expected = c.base * c.dow[dow] * xmas * season * school * (grown ? 1 + C.GROWTH.plan : 1);
       const isSnow = ev.some(e => e.id === 'snow');
       const wx = isSnow ? 1 : 1 + (rain >= 4 ? c.rain : 0) + (temp >= 30 ? c.hot : 0);
-      const traffic = ev.reduce((a, e) => a * (1 + (e.traffic || 0)), 1);
+      const traffic = ev.reduce((a, e) => a * (1 + (e.traffic || 0)), grown ? 1 + (C.GROWTH.demand[c.id] || 0) : 1);
       const cv = curves[ci][we ? 1 : 0], mix = Object.entries(C.MIX[c.id]).map(([id, q]) => ({ p: P[pIdx[id]], pi: pIdx[id], q }));
       // Normalise so the hourly shape does not change the day's units per customer.
       for (const m of mix) m.norm = cv.reduce((a, v, i) => a + v * hourLift(m.p, C.HOURS[i]), 0);
@@ -111,7 +112,7 @@ export function simulate(seed = C.SEED, dayCount = C.DAYS) {
           x.stock -= got; x.sold += got;
           if (want > got) { x.lost += want - got; if (x.out === null) x.out = h; }
           rev += got * x.p.price * (1 - x.dis);
-          if (got) { const k = `${month},${ci},${x.pi},${h}`; ph.set(k, (ph.get(k) || 0) + got); }
+          if (got && date <= C.FILES_TO) { const k = `${month},${ci},${x.pi},${h}`; ph.set(k, (ph.get(k) || 0) + got); }
         }
         const avg = st.reduce((a, x) => a + unitsPer(x, h, temp) * x.p.price * (1 - x.dis), 0);
         hours.push([d, ci, h, arr, served, r2(rev), staff, r2((arr - served) * avg)]);
@@ -142,19 +143,20 @@ export function toPayload(sim) {
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const sim = simulate(), root = new URL('..', import.meta.url).pathname;
+  const whole = JSON.parse(JSON.stringify(toPayload(simulate()))), past = upTo(whole, C.FILES_TO), root = new URL('..', import.meta.url).pathname;
   mkdirSync(root + 'data', { recursive: true });
   const csv = (name, head, rows) => writeFileSync(`${root}data/${name}.csv`, [head.join(','), ...rows.map(r => r.map(v => typeof v === 'string' && /[",]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v).join(','))].join('\n') + '\n');
-  const D = i => sim.days[i].date, K = i => C.COUNTERS[i].name, N = i => C.PRODUCTS[i].name;
+  const D = i => past.days[i].date, K = i => C.COUNTERS[i].name, N = i => C.PRODUCTS[i].name;
   csv('daily_product_sales', ['date', 'counter', 'product', 'category', 'made', 'sold', 'missed_units', 'sold_out_from_hour', 'net_sales_eur', 'discount_eur', 'unit_cost_eur'],
-    sim.lines.map(l => [D(l[0]), K(l[1]), N(l[2]), C.PRODUCTS[l[2]].cat, l[3], l[4], l[5], l[6] || '', l[7], l[8], l[9]]));
-  csv('hourly_counter_sales', ['date', 'counter', 'hour', 'arrivals', 'served', 'net_sales_eur', 'staff', 'walkaway_sales_eur'], sim.hours.map(l => [D(l[0]), K(l[1]), ...l.slice(2)]));
+    past.lines.map(l => [D(l[0]), K(l[1]), N(l[2]), C.PRODUCTS[l[2]].cat, l[3], l[4], l[5], l[6] || '', l[7], l[8], l[9]]));
+  csv('hourly_counter_sales', ['date', 'counter', 'hour', 'arrivals', 'served', 'net_sales_eur', 'staff', 'walkaway_sales_eur'], past.hourly.map(l => [D(l[0]), K(l[1]), ...l.slice(2)]));
   csv('days', ['date', 'weekday', 'public_holiday', 'closed', 'school_break', 'max_temp_c', 'rain_mm', ...C.COUNTERS.map(c => 'plan_eur ' + c.name)],
-    sim.days.map(x => [x.date, ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][x.dow], x.holiday || '', +x.closed, +x.break, x.temp, x.rain, ...x.plan]));
-  csv('events', ['name', 'kind', 'from', 'to', 'counters', 'note'], C.EVENTS.map(e => [e.name, e.kind, e.from, e.to, e.counters ? e.counters.join(' ') : 'all', e.note]));
-  writeFileSync(root + 'site/data.json', JSON.stringify(toPayload(sim)));
-  writeFileSync(root + 'data/' + EXCEL, await toBook(JSON.parse(JSON.stringify(toPayload(sim)))));
-  const next = simulate(C.SEED, C.DAYS + 1), last = r => r[0] === C.DAYS; // one more day, as an example day file
-  writeFileSync(root + 'data/' + DAY_EXCEL, await toDayBook(JSON.parse(JSON.stringify(toPayload(sim))), next.days[C.DAYS], { lines: next.lines.filter(last), hourly: next.hours.filter(last) }, true));
-  console.log(`${sim.days.length} days, ${sim.lines.length} product rows, ${sim.hours.length} hourly rows`);
+    past.days.map(x => [x.date, ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][x.dow], x.holiday || '', +x.closed, +x.break, x.temp, x.rain, ...x.plan]));
+  csv('events', ['name', 'kind', 'from', 'to', 'counters', 'note'], past.events.map(e => [e.name, e.kind, e.from, e.to, e.counters ? e.counters.join(' ') : 'all', e.note]));
+  writeFileSync(root + 'site/data.json', JSON.stringify(whole));
+  writeFileSync(root + 'data/' + EXCEL, await toBook(past));
+  // The first two days of 2027 (one closed, one open) as an example of a day file.
+  const n = past.days.length, mine = r => r[0] >= n && r[0] < n + 2, shift = r => [r[0] - n, ...r.slice(1)];
+  writeFileSync(root + 'data/' + DAY_EXCEL, await toDayBook(past, whole.days.slice(n, n + 2), { lines: whole.lines.filter(mine).map(shift), hourly: whole.hourly.filter(mine).map(shift) }, true));
+  console.log(`${whole.days.length} days, ${whole.lines.length} product rows, ${whole.hourly.length} hourly rows; files stop after ${n} days`);
 }
